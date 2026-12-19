@@ -1,140 +1,170 @@
-const db = `${process.env.DB_URL}/${process.env.DB_NAME}`
-import mongoose from "mongoose";
-mongoose.connect(db)
-
+import { NextRequest, NextResponse } from "next/server";
+import { revalidatePath } from "next/cache";
+import { connectDB } from "@/lib/db";
+import ProductModel from "@/models/product.model";
+import ImageModel from "@/models/image.model";
+import { getAuth } from "@/lib/auth-guard";
 import serverCatchError from "@/lib/server-catch-error";
-import { NextRequest, NextResponse as res } from "next/server";
-import SlugInterface from "@/interfaces/slug-interface";
-import ProductModel, { IProduct } from "@/models/product.model";
-import { getServerSession } from "next-auth";
-import { authOptions } from "../../auth/[...nextauth]/route";
+import { isValidObjectId } from "@/lib/validators";
 
-
-//Find Product by slug
-export const GET = async (req: NextRequest, context: SlugInterface) => {
+// Fetch a single product by slug (public)
+export async function GET(
+  _req: NextRequest,
+  context: { params: Promise<{ slug: string }> }
+) {
   try {
-    const { slug } = await context.params
+    const { slug } = await context.params;
 
-    const product = await ProductModel.findOne({ slug })
+    await connectDB();
+    const product = await ProductModel.findOne({ slug });
 
     if (!product) {
-      return res.json(
-        { error: "Product Not Found" },
+      return NextResponse.json(
+        { message: "Product not found" },
         { status: 404 }
-      )
+      );
     }
 
-    return res.json(product)
+    return NextResponse.json(product);
   } catch (error) {
-    return serverCatchError(error) 
+    return serverCatchError(error);
   }
 }
 
-//upadte a product by slug as id
-export const PUT = async (req: NextRequest, context: SlugInterface) => {
+// Update a product by id (admin only)
+export async function PUT(
+  req: NextRequest,
+  context: { params: Promise<{ slug: string }> }
+) {
   try {
-    //protected api 
-    const session = await getServerSession(authOptions)
-    if(!session) {
-        return res.json(
-            { error: "Unauthorized" },
-            { status: 401 }
-        )
+    const auth = await getAuth("admin");
+    if (auth.error) return auth.error;
+
+    const { slug: id } = await context.params;
+    if (!isValidObjectId(id)) {
+      return NextResponse.json({ message: "Invalid product id" }, { status: 400 });
     }
 
-    if(session.user.role !== "admin") {
-        return res.json(
-            { error: "Unauthorized" },
-            { status: 401 }
-        )
+    const body = await req.json().catch(() => ({}));
+    const updateData: Record<string, string | number> = {};
+
+    if (body.title !== undefined) {
+      if (typeof body.title !== "string" || !body.title.trim()) {
+        return NextResponse.json({ message: "Title cannot be empty" }, { status: 400 });
+      }
+      updateData.title = body.title.trim();
     }
 
-    const { slug: id } = await context.params
-    const body = await req.json()
-    const { title, description, price, discount,quantity } = body
+    if (body.description !== undefined) {
+      if (typeof body.description !== "string" || !body.description.trim()) {
+        return NextResponse.json(
+          { message: "Description cannot be empty" },
+          { status: 400 }
+        );
+      }
+      updateData.description = body.description.trim();
+    }
 
-    // Basic validation
-    if (!title && !description && !price && discount === undefined && quantity === undefined) {
-      return res.json(
-        { error: "At least one field (title, description, price, discount,quantity) is required to update" },
+    if (body.price !== undefined) {
+      if (typeof body.price !== "number" || body.price < 0) {
+        return NextResponse.json(
+          { message: "Price must be a positive number" },
+          { status: 400 }
+        );
+      }
+      updateData.price = Math.round(body.price * 100) / 100;
+    }
+
+    if (body.discount !== undefined) {
+      if (
+        typeof body.discount !== "number" ||
+        body.discount < 0 ||
+        body.discount > 100
+      ) {
+        return NextResponse.json(
+          { message: "Discount must be between 0 and 100" },
+          { status: 400 }
+        );
+      }
+      updateData.discount = body.discount;
+    }
+
+    if (body.quantity !== undefined) {
+      if (!Number.isInteger(body.quantity) || body.quantity < 0) {
+        return NextResponse.json(
+          { message: "Quantity must be a whole number" },
+          { status: 400 }
+        );
+      }
+      updateData.quantity = body.quantity;
+    }
+
+    if (Object.keys(updateData).length === 0) {
+      return NextResponse.json(
+        { message: "At least one field is required to update" },
         { status: 400 }
-      )
+      );
     }
 
-    // If price or discount provided, ensure they are numbers
-    if ((price && typeof price !== "number") || (discount && typeof discount !== "number") || (quantity !== undefined && typeof quantity !== "number")) {
-      return res.json(
-        { error: "Price, discount and quantity must be numbers" },
-        { status: 400 }
-      )
-    }
+    await connectDB();
 
-    // Prepare update data
-    const updateData: Partial<IProduct> = {}
-    if (title) updateData.title = title
-    if (description) updateData.description = description
-    if (price !== undefined) updateData.price = price
-    if (discount !== undefined) updateData.discount = discount
-    if (quantity !== undefined) updateData.quantity = quantity
-
-
-    // Update product
-    const product = await ProductModel.findOneAndUpdate(
-      { _id: id },     
-      updateData,     
-      { new: true }   
-    )
+    const product = await ProductModel.findByIdAndUpdate(id, updateData, {
+      new: true,
+      runValidators: true,
+    });
 
     if (!product) {
-      return res.json(
-        { error: "Product Not Found" },
+      return NextResponse.json(
+        { message: "Product not found" },
         { status: 404 }
-      )
+      );
     }
 
-    return res.json(product)
-  } 
-  catch (error) {
-    return serverCatchError(error) 
+    revalidatePath("/");
+    revalidatePath("/products");
+
+    return NextResponse.json(product);
+  } catch (error) {
+    return serverCatchError(error);
   }
 }
 
-//delte a product by slug as id
-export const DELETE = async (req: NextRequest, context: SlugInterface) => {
+// Delete a product by id (admin only)
+export async function DELETE(
+  _req: NextRequest,
+  context: { params: Promise<{ slug: string }> }
+) {
   try {
-    //protected api 
-    const session = await getServerSession(authOptions)
-    if(!session) {
-        return res.json(
-            { error: "Unauthorized" },
-            { status: 401 }
-        )
+    const auth = await getAuth("admin");
+    if (auth.error) return auth.error;
+
+    const { slug: id } = await context.params;
+    if (!isValidObjectId(id)) {
+      return NextResponse.json({ message: "Invalid product id" }, { status: 400 });
     }
 
-    if(session.user.role !== "admin") {
-        return res.json(
-            { error: "Unauthorized" },
-            { status: 401 }
-        )
-    }
+    await connectDB();
 
-    const { slug: id } = await context.params
-
-    // delte product
-    const product = await ProductModel.findOneAndDelete(
-      { _id: id }  
-    )
+    const product = await ProductModel.findByIdAndDelete(id);
 
     if (!product) {
-      return res.json(
-        { error: "Product Not Found" },
+      return NextResponse.json(
+        { message: "Product not found" },
         { status: 404 }
-      )
+      );
     }
 
-    return res.json(product)
-  } 
-  catch (error) {
-    return serverCatchError(error) 
+    // Best-effort cleanup of the stored image.
+    const imageId = product.image.match(/^\/api\/product\/image\/([a-f0-9]{24})$/)?.[1];
+    if (imageId) {
+      await ImageModel.findByIdAndDelete(imageId).catch(() => undefined);
+    }
+
+    revalidatePath("/");
+    revalidatePath("/products");
+
+    return NextResponse.json(product);
+  } catch (error) {
+    return serverCatchError(error);
   }
 }

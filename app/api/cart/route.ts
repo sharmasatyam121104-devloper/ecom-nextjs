@@ -1,112 +1,98 @@
-const db = `${process.env.DB_URL}/${process.env.DB_NAME}`
+import { NextRequest, NextResponse } from "next/server";
 import mongoose from "mongoose";
-mongoose.connect(db)
-
-import { getServerSession } from "next-auth";
-import { NextResponse as res, NextRequest } from "next/server";
-import { authOptions } from "../auth/[...nextauth]/route";
+import { connectDB } from "@/lib/db";
 import ProductModel from "@/models/product.model";
 import CartModel from "@/models/cart.model";
+import { getAuth } from "@/lib/auth-guard";
 import serverCatchError from "@/lib/server-catch-error";
+import { isValidObjectId } from "@/lib/validators";
 
-//Add product to cart
-export const POST = async (req: NextRequest) => {
+// Add a product to the cart (user only)
+export async function POST(req: NextRequest) {
   try {
-    //Protected API
-    const session = await getServerSession(authOptions);
+    const auth = await getAuth("user");
+    if (auth.error) return auth.error;
 
-    if (!session) {
-      return res.json(
-        { error: "Unauthorized!" },
-        { status: 401 }
-      );
-    }
+    const body = await req.json().catch(() => ({}));
+    const productId = body?.productId;
+    const requested = Number.isInteger(body?.quantity)
+      ? Math.max(1, Number(body.quantity))
+      : 1;
 
-    if (session.user.role !== "user") {
-      return res.json(
-        { error: "Unauthorized, You are not a user" },
-        { status: 401 }
-      );
-    }
-
-    // Get body
-    const body = await req.json();
-    const userId = session.user.id;
-    const productId = body.productId;
-
-    if (!productId) {
-      return res.json(
-        { error: "Please provide product id." },
+    if (!isValidObjectId(productId)) {
+      return NextResponse.json(
+        { message: "Please provide a valid product id." },
         { status: 400 }
       );
     }
 
-    //Check product exists
+    await connectDB();
+
     const product = await ProductModel.findById(productId);
     if (!product) {
-      return res.json(
-        { error: "Product not found." },
-        { status: 404 }
+      return NextResponse.json({ message: "Product not found." }, { status: 404 });
+    }
+
+    if (product.quantity <= 0) {
+      return NextResponse.json(
+        { message: "This product is out of stock." },
+        { status: 409 }
       );
     }
 
-    // Update OR Create cart item (IMPORTANT PART)
+    const userId = auth.session.user.id;
+    const existing = await CartModel.findOne({ userId, productId });
+
+    if (existing && existing.qauantity + requested > product.quantity) {
+      return NextResponse.json(
+        {
+          message: `Only ${product.quantity} item(s) available. Your cart already has ${existing.qauantity}.`,
+        },
+        { status: 409 }
+      );
+    }
+
     const cart = await CartModel.findOneAndUpdate(
-      { userId, productId },          // find condition
+      { userId, productId },
       {
-        $inc: { qauantity: 1 },        // quantity +1
-        $setOnInsert: { userId, productId }
+        $inc: { qauantity: requested },
+        $setOnInsert: { userId, productId },
       },
-      {
-        new: true,    // updated document return kare
-        upsert: true  // nahi mila to create kare
-      }
+      { new: true, upsert: true }
     );
 
-    //  Response
-    return res.json(cart, { status: 200 });
-
+    return NextResponse.json(cart);
   } catch (error) {
     return serverCatchError(error);
   }
-};
+}
 
-//Fetch card details for user
-export const GET = async (req: NextRequest)=>{
-    try {
-        //protected api 
-        const session = await getServerSession(authOptions)
-        if(!session) {
-            return res.json(
-                { error: "Unauthorized" },
-                { status: 401 }
-            )
-        }
+// Fetch the cart for the logged-in user (user only)
+export async function GET(req: NextRequest) {
+  try {
+    const auth = await getAuth("user");
+    if (auth.error) return auth.error;
 
-        if(session.user.role !== "user") {
-            return res.json(
-                { error: "Unauthorized" },
-                { status: 401 }
-            )
-        }
+    await connectDB();
+    const userId = auth.session.user.id;
+    const { searchParams } = new URL(req.url);
 
-        //If user wants only count of product in cart
-        const {searchParams} = new URL(req.url)
-
-        if(searchParams.get('count')) {
-            const count = await CartModel.countDocuments({userId: session.user.id}) 
-            return res.json(count)
-        }
-
-        const cart = await CartModel.find({userId: session.user.id})
-        .sort({createdAt: -1})
-        .populate('productId')
-
-        
-        return res.json(cart)
-
+    // Badge count = total units, not number of rows.
+    if (searchParams.get("count")) {
+      const [result] = await CartModel.aggregate<{ total: number }>([
+        { $match: { userId: new mongoose.Types.ObjectId(userId) } },
+        { $group: { _id: null, total: { $sum: "$qauantity" } } },
+      ]);
+      return NextResponse.json(result?.total ?? 0);
     }
-    catch (error) {
-        return   serverCatchError(error) 
-    }
+
+    const cart = await CartModel.find({ userId })
+      .sort({ createdAt: -1 })
+      .populate("productId");
+
+    // Drop rows whose product was deleted.
+    return NextResponse.json(cart.filter((item) => item.productId));
+  } catch (error) {
+    return serverCatchError(error);
+  }
 }

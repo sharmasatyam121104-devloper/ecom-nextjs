@@ -1,68 +1,64 @@
-const db = `${process.env.DB_URL}/${process.env.DB_NAME}`
-import mongoose from "mongoose";
-mongoose.connect(db)
-
-import serverCatchError from "@/lib/server-catch-error";
-import { NextRequest, NextResponse as res } from "next/server";
+import { NextRequest, NextResponse } from "next/server";
+import { revalidatePath } from "next/cache";
+import { connectDB } from "@/lib/db";
 import ProductModel from "@/models/product.model";
-import { writeFileSync } from "fs";
-import path from "path";
-import { v4 as uuid } from 'uuid'
-import { getServerSession } from "next-auth";
-import { authOptions } from "../../auth/[...nextauth]/route";
+import ImageModel from "@/models/image.model";
+import { getAuth } from "@/lib/auth-guard";
+import serverCatchError from "@/lib/server-catch-error";
+import { isValidObjectId, validateImageFile } from "@/lib/validators";
 
-//update image of product
-export const PUT = async(req: NextRequest)=>{
-    try {
-        //protected api 
-        const session = await getServerSession(authOptions)
-        if(!session) {
-            return res.json(
-                { error: "Unauthorized" },
-                { status: 401 }
-            )
-        }
+// Change the image of a product (admin only)
+export async function PUT(req: NextRequest) {
+  try {
+    const auth = await getAuth("admin");
+    if (auth.error) return auth.error;
 
-        if(session.user.role !== "admin") {
-            return res.json(
-                { error: "Unauthorized" },
-                { status: 401 }
-            )
-        }
-        const formData = await req.formData()
+    const formData = await req.formData();
+    const id = String(formData.get("id") ?? "");
+    const file = formData.get("image");
 
-        // Basic validation
-        const id = formData.get("id") as string
-        const file = formData.get("image") as File | null
-
-        if (!file) {
-            return res.json(
-                { error: "Images are required" },
-                { status: 400 }
-            )
-        }
-
-        if (!id) {
-            return res.json(
-                { error: "Images are required" },
-                { status: 400 }
-            )
-        }
-
-        const bytes = await file.arrayBuffer()
-        const buffer = Buffer.from(bytes)
-        const fileName = `${uuid()}.png`
-        const root = process.cwd()
-        const folder = path.join(root, "public","products")
-        const filePath = path.join(folder,fileName)
-        writeFileSync(filePath,buffer)
-
-
-        await ProductModel.findByIdAndUpdate(id,{$set:{image: `/products/${fileName}`}})
-
-        return res.json({message:'Image changed.!'})
-    } 
-    catch (error) {
-        return serverCatchError(error)
+    if (!isValidObjectId(id)) {
+      return NextResponse.json({ message: "Invalid product id" }, { status: 400 });
     }
+
+    if (!(file instanceof File)) {
+      return NextResponse.json(
+        { message: "Product image is required" },
+        { status: 400 }
+      );
+    }
+
+    const imageError = validateImageFile(file);
+    if (imageError) {
+      return NextResponse.json({ message: imageError }, { status: 400 });
+    }
+
+    await connectDB();
+
+    const image = await ImageModel.create({
+      data: Buffer.from(await file.arrayBuffer()),
+      contentType: file.type,
+    });
+
+    const product = await ProductModel.findByIdAndUpdate(
+      id,
+      { $set: { image: `/api/product/image/${image._id.toString()}` } },
+      { new: true }
+    );
+
+    if (!product) {
+      await ImageModel.findByIdAndDelete(image._id).catch(() => undefined);
+      return NextResponse.json(
+        { message: "Product not found" },
+        { status: 404 }
+      );
+    }
+
+    revalidatePath("/");
+    revalidatePath("/products");
+
+    return NextResponse.json({ message: "Image changed", product });
+  } catch (error) {
+    return serverCatchError(error);
+  }
 }

@@ -1,39 +1,42 @@
-'use client'
+"use client";
 
-import { Result, Button } from "antd"
-import { useRouter } from "next/navigation"
-import { LoginOutlined } from "@ant-design/icons"
+import { HomeOutlined, LoginOutlined } from "@ant-design/icons";
+import { Button, Result } from "antd";
+import { useRouter } from "next/navigation";
 
 const AuthFailed = () => {
-  const router = useRouter()
+  const router = useRouter();
 
   return (
-    <div
-      style={{
-        minHeight: "40vh",
-        display: "flex",
-        justifyContent: "center",
-        alignItems: "center",
-        padding: "16px",
-      }}
-    >
-      <Result
-        status="403"
-        title="Authentication Failed"
-        subTitle="Your session has expired or you are not authorized to access this page."
-        extra={
-          <Button
-            type="primary"
-            size="large"
-            icon={<LoginOutlined />}
-            onClick={() => router.push("/login")}
-          >
-            Go to Login
-          </Button>
-        }
-      />
+    <div className="flex min-h-screen items-center justify-center bg-slate-50 px-4">
+      <div className="w-full max-w-lg rounded-2xl bg-white p-8 shadow-sm ring-1 ring-slate-200">
+        <Result
+          status="403"
+          title="Authentication failed"
+          subTitle="Your session has expired, or your account doesn't have access to this page. Please log in again."
+          extra={[
+            <Button
+              key="login"
+              type="primary"
+              size="large"
+              icon={<LoginOutlined />}
+              onClick={() => router.push("/login")}
+            >
+              Go to login
+            </Button>,
+            <Button
+              key="home"
+              size="large"
+              icon={<HomeOutlined />}
+              onClick={() => router.push("/")}
+            >
+              Back to store
+            </Button>,
+          ]}
+        />
+      </div>
     </div>
-  )
-}
+  );
+};
 
-export default AuthFailed
+export default AuthFailed;

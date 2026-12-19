@@ -1,13 +1,25 @@
-import mongoose, { Schema, model, models } from "mongoose";
+import mongoose, { Schema, model, models, type Model } from "mongoose";
 
 export interface IProduct extends mongoose.Document {
   title: string;
   description: string;
   price: number;
-  discount?: number;
-  slug?:string
-  image:string
-  quantity:number
+  discount: number;
+  slug: string;
+  image: string;
+  quantity: number;
+}
+
+export function slugify(title: string): string {
+  const slug = title
+    .toLowerCase()
+    .trim()
+    .replace(/[^a-z0-9\s-]/g, "")
+    .replace(/\s+/g, "-")
+    .replace(/-+/g, "-")
+    .replace(/^-|-$/g, "");
+
+  return slug || `product-${Date.now().toString(36)}`;
 }
 
 const productSchema = new Schema<IProduct>(
@@ -25,13 +37,19 @@ const productSchema = new Schema<IProduct>(
     price: {
       type: Number,
       required: true,
+      min: 0,
     },
     discount: {
       type: Number,
       default: 0,
+      min: 0,
+      max: 100,
     },
     slug: {
-      type: String
+      type: String,
+      required: true,
+      unique: true,
+      index: true,
     },
     image: {
       type: String,
@@ -39,16 +57,22 @@ const productSchema = new Schema<IProduct>(
     },
     quantity: {
       type: Number,
-      required:true,
+      required: true,
+      min: 0,
+      default: 0,
     },
   },
   { timestamps: true }
 );
 
-productSchema.pre('save',function(){
-  this.slug = this.title.toLowerCase().split(" ").join("-")
-})
+productSchema.pre("validate", function () {
+  if (!this.slug && this.title) {
+    this.slug = slugify(this.title);
+  }
+});
 
-const ProductModel = models.Product || model<IProduct>("Product", productSchema);
+const ProductModel: Model<IProduct> =
+  (models.Product as Model<IProduct> | undefined) ??
+  model<IProduct>("Product", productSchema);
 
 export default ProductModel;

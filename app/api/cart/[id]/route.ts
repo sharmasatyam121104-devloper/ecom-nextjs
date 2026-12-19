@@ -1,94 +1,103 @@
-const db = `${process.env.DB_URL}/${process.env.DB_NAME}`
-import mongoose from "mongoose";
-mongoose.connect(db)
-
-import IdInterface from "@/interfaces/id.interface";
-import serverCatchError from "@/lib/server-catch-error";
-import { NextRequest, NextResponse as res } from "next/server";
-import { getServerSession } from "next-auth";
-import { authOptions } from "../../auth/[...nextauth]/route";
+import { NextRequest, NextResponse } from "next/server";
+import { connectDB } from "@/lib/db";
 import ProductModel from "@/models/product.model";
 import CartModel from "@/models/cart.model";
+import { getAuth } from "@/lib/auth-guard";
+import serverCatchError from "@/lib/server-catch-error";
+import { isValidObjectId } from "@/lib/validators";
 
-//Upadte product quantity fromm cart 
-export const PUT = async (req: NextRequest, context: IdInterface) => {
+// Update product quantity in the cart: { quantity: 1 | -1 }
+export async function PUT(
+  req: NextRequest,
+  context: { params: Promise<{ id: string }> }
+) {
   try {
-    const { id } = await context.params
-    const productId = id
-    const { quantity } = await req.json(); // +1 or -1
+    const auth = await getAuth("user");
+    if (auth.error) return auth.error;
 
-    const session = await getServerSession(authOptions);
-
-    //  protected api
-    if (!session || session.user.role !== "user") {
-      return res.json({ error: "Unauthorized" }, { status: 401 });
+    const { id: productId } = await context.params;
+    if (!isValidObjectId(productId)) {
+      return NextResponse.json({ message: "Invalid product id" }, { status: 400 });
     }
+
+    const body = await req.json().catch(() => ({}));
+    const quantity = body?.quantity;
 
     if (quantity !== 1 && quantity !== -1) {
-      return res.json({ error: "Invalid quantity" }, { status: 400 });
+      return NextResponse.json({ message: "Invalid quantity" }, { status: 400 });
     }
+
+    await connectDB();
 
     const product = await ProductModel.findById(productId);
     if (!product) {
-      return res.json({ error: "Product not found" }, { status: 404 });
+      return NextResponse.json({ message: "Product not found" }, { status: 404 });
+    }
+
+    const userId = auth.session.user.id;
+    const current = await CartModel.findOne({ userId, productId });
+
+    if (!current) {
+      return NextResponse.json({ message: "Item not found in cart" }, { status: 404 });
+    }
+
+    if (quantity === 1 && current.qauantity >= product.quantity) {
+      return NextResponse.json(
+        { message: `Only ${product.quantity} item(s) available.` },
+        { status: 409 }
+      );
     }
 
     const updatedCart = await CartModel.findOneAndUpdate(
-      { userId: session.user.id, productId },
+      { userId, productId },
       { $inc: { qauantity: quantity } },
       { new: true }
     );
 
-    //  quantity 0 ho gayi to delete
     if (updatedCart && updatedCart.qauantity <= 0) {
       await CartModel.findByIdAndDelete(updatedCart._id);
-      return res.json({ message: "Item removed from cart" });
+      return NextResponse.json({ message: "Item removed from cart" });
     }
 
-    return res.json({
-      success: true,
-      data: updatedCart,
-    });
-
+    return NextResponse.json({ success: true, data: updatedCart });
   } catch (error) {
     return serverCatchError(error);
   }
-};
+}
 
-//Delete product quantity fromm cart 
-export const DELETE = async (req: NextRequest, context: IdInterface) => {
+// Remove a product from the cart
+export async function DELETE(
+  _req: NextRequest,
+  context: { params: Promise<{ id: string }> }
+) {
   try {
-    const { id } = await context.params
-    const productId = id
+    const auth = await getAuth("user");
+    if (auth.error) return auth.error;
 
-    const session = await getServerSession(authOptions);
-
-    //  protected api
-    if (!session || session.user.role !== "user") {
-      return res.json({ error: "Unauthorized" }, { status: 401 });
+    const { id: productId } = await context.params;
+    if (!isValidObjectId(productId)) {
+      return NextResponse.json({ message: "Invalid product id" }, { status: 400 });
     }
 
-    const product = await ProductModel.findById(productId);
-    if (!product) {
-      return res.json({ error: "Product not found" }, { status: 404 });
-    }
+    await connectDB();
 
-    const deltedCart = await CartModel.findOneAndDelete({userId: session.user.id, productId})
-
-    if(!deltedCart){
-        return res.json(
-            { error: "Item not found in cart" },
-            { status: 404 }
-        );
-    }
-
-    return Response.json({
-        success: true,
-        message: "Item removed from cart",
+    const deleted = await CartModel.findOneAndDelete({
+      userId: auth.session.user.id,
+      productId,
     });
 
-  } 
-  catch (error) {
+    if (!deleted) {
+      return NextResponse.json(
+        { message: "Item not found in cart" },
+        { status: 404 }
+      );
+    }
+
+    return NextResponse.json({
+      success: true,
+      message: "Item removed from cart",
+    });
+  } catch (error) {
     return serverCatchError(error);
   }
-};
+}

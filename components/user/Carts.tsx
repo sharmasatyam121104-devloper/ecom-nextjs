@@ -1,248 +1,269 @@
-'use client'
+"use client";
+
 import { CartInterface } from "@/interfaces/cartData.interface";
 import clientCatchError from "@/lib/client-catch-error";
-import fetcher from "@/lib/fetcher"
-import { MinusOutlined, PlusOutlined } from "@ant-design/icons";
-import { Button, Card, Empty, message, Result, Skeleton } from "antd";
+import fetcher from "@/lib/fetcher";
+import { formatINR } from "@/lib/format";
+import getPrice from "@/lib/priceCalculate";
+import {
+  DeleteOutlined,
+  MinusOutlined,
+  PlusOutlined,
+  ShoppingCartOutlined,
+} from "@ant-design/icons";
+import {
+  App,
+  Button,
+  Card,
+  Divider,
+  Empty,
+  Result,
+  Skeleton,
+  Tag,
+} from "antd";
 import axios from "axios";
 import Image from "next/image";
 import Link from "next/link";
 import { useState } from "react";
-import useSWR, { mutate } from "swr"
+import useSWR, { mutate } from "swr";
 import Pay from "../shared/pay";
 
+type RowAction = "inc" | "dec" | "remove";
 
 const Carts = () => {
-  const {data, error, isLoading} = useSWR('/api/cart', fetcher)
-  const [loading, setLoading] = useState({state: false, index:0, ButtonIndex:0})
+  const { message } = App.useApp();
+  const { data, error, isLoading } = useSWR<CartInterface[]>(
+    "/api/cart",
+    fetcher
+  );
+  const [busy, setBusy] = useState<{ id: string; action: RowAction } | null>(
+    null
+  );
 
+  const refresh = () => {
+    mutate("/api/cart");
+    mutate("/api/cart?count=true");
+  };
 
-  const handleUpadteProductQuantity = async(productId: string, quantity: number, index: number ,ButtonIndex: number)=>{
-      try {
-        setLoading({state: true, index, ButtonIndex})
-        await axios.put(`/api/cart/${productId}`, {quantity})
-        mutate('/api/cart')
-        mutate('/api/cart?count=true')
-      } 
-      catch (error) {
-        clientCatchError(error)  
-      }
-      finally {
-        setLoading({state: false, index:0, ButtonIndex:0})
-      }
-  }
-
-  const handleDeleteCartProduct = async(productId: string,index: number ,ButtonIndex: number)=>{
+  const updateQuantity = async (
+    productId: string,
+    action: "inc" | "dec"
+  ) => {
     try {
-      setLoading({state: true, index, ButtonIndex})
-      await axios.delete(`/api/cart/${productId}`)
-      message.success("Product remove from cart successfully.!")
-      mutate('/api/cart')
-      mutate('/api/cart?count=true')
+      setBusy({ id: productId, action });
+      await axios.put(`/api/cart/${productId}`, {
+        quantity: action === "inc" ? 1 : -1,
+      });
+      refresh();
+    } catch (error) {
+      clientCatchError(error);
+    } finally {
+      setBusy(null);
     }
-    catch (error) {
-      clientCatchError(error)  
+  };
+
+  const removeItem = async (productId: string) => {
+    try {
+      setBusy({ id: productId, action: "remove" });
+      await axios.delete(`/api/cart/${productId}`);
+      message.success("Removed from cart");
+      refresh();
+    } catch (error) {
+      clientCatchError(error);
+    } finally {
+      setBusy(null);
     }
-    finally {
-      setLoading({state: false, index:0, ButtonIndex:0})
-    }
+  };
+
+  if (isLoading) {
+    return <Skeleton active paragraph={{ rows: 6 }} />;
   }
-
-
-  if (isLoading) return <Skeleton active className="col-span-4" />;
 
   if (error) {
     return (
       <Result
         status="error"
-        title={error.message || "Something went wrong!"}
+        title="Could not load your cart"
+        subTitle={error.message}
       />
     );
   }
 
-  if (data.length <= 0) {
+  if (!data?.length) {
     return (
-      <Empty description="No product adedd in cart.!">
-        <Link href="/"><Button>Add Product Now</Button></Link>
+      <Empty description="Your cart is empty">
+        <Link href="/products">
+          <Button type="primary" icon={<ShoppingCartOutlined />}>
+            Browse products
+          </Button>
+        </Link>
       </Empty>
     );
   }
 
-  const orders = data.map((item: CartInterface) => ({
-    _id: item._id,
-    productId: item.productId._id, // ya item.productId if object
-    title: item.productId.title,
-    price: item.productId.price,
-    discount: item.productId.discount || 0,
-    quantity: item.qauantity,
-  }))
-
-console.log(orders);
+  const totalOriginal = data.reduce(
+    (sum, item) => sum + item.productId.price * item.qauantity,
+    0
+  );
+  const totalPayable = data.reduce(
+    (sum, item) =>
+      sum +
+      getPrice(item.productId.price, item.productId.discount || 0) *
+        item.qauantity,
+    0
+  );
+  const totalSaved = totalOriginal - totalPayable;
 
   return (
-  <div className="space-y-6">
-  {data.map((item: CartInterface, index: number) => {
-    const product = item.productId
-    const discountedPrice =
-      product.price - (product.price * (product.discount || 0)) / 100
-
-    return (
-      <Card key={index} hoverable className=" mb-2! ">
-        <div className="flex flex-col md:flex-row items-center gap-6">
-
-          {/* Product Image */}
-          <div className="w-28 h-28 bg-gray-100 rounded-lg overflow-hidden">
-            <Image 
-              src={product.image} 
-              width={10}
-              height={0}
-              alt={product.title}  
-               className="w-full h-full object-cover"
-              loading="eager" 
-              sizes="(max-width: 768px) 100vw, 
-                      (max-width: 1200px) 50vw, 
-                      33vw"
-            />
-          </div>
-
-          {/* Product Details */}
-          <div className="flex-1 space-y-2">
-            <h2 className="text-lg font-semibold capitalize">
-              {product.title}
-            </h2>
-
-            <p className="text-sm text-gray-500 line-clamp-2">
-              {product.description}
-            </p>
-
-            <div className="flex items-center gap-3">
-              <span className="text-lg font-bold text-green-600">
-                ₹{discountedPrice}
-              </span>
-              <del className="text-gray-400">
-                ₹{(product.price).toFixed(2)}
-              </del>
-              <span className="text-sm text-green-500">
-                ({product.discount}% OFF)
-              </span>
-            </div>
-          </div>
-
-          {/* Quantity */}
-          <div className="flex items-center gap-3">
-            <Button 
-              loading={loading.state && loading.index === index && loading.ButtonIndex === 0 }
-              onClick={()=>handleUpadteProductQuantity(product._id,  -1,index, 0)}>
-              <MinusOutlined />
-            </Button>
-            <span className="px-4 py-1 border rounded-md font-medium">
-              {item.qauantity}
-            </span>
-            <Button
-              loading={loading.state && loading.index === index && loading.ButtonIndex === 1 }
-              onClick={()=>handleUpadteProductQuantity(product._id, +1,index, 1)}
-              >
-              <PlusOutlined />
-            </Button>
-          </div>
-
-          {/* Item Total */}
-          <div className="min-w-30 text-right">
-            <p className="text-sm text-gray-500">Item Total</p>
-            <p className="text-lg font-semibold">
-              ₹{(discountedPrice * item.qauantity).toFixed(2)}
-            </p>
-          </div>
-
-          {/* Remove */}
-          <div>
-            <Button 
-              danger
-              type="text" 
-              loading={loading.state && loading.index === index && loading.ButtonIndex === 2 }
-              onClick={()=>handleDeleteCartProduct(product._id,index, 2)}>
-              Remove
-            </Button>
-          </div>
-
-        </div>
-      </Card>
-    )
-  })}
-
-    {/* Cart Summary */}
-      <Card className="shadow-lg!">
-        {(() => {
-          // Total original price (without discount)
-          const totalOriginal = data.reduce((sum: number, item: CartInterface) => {
-            return sum + item.productId.price * item.qauantity
-          }, 0)
-
-          // Total discounted price
-          const totalDiscounted = data.reduce((sum: number, item: CartInterface) => {
-            const discountedPrice =
-              item.productId.price -
-              (item.productId.price * (item.productId.discount || 0)) / 100
-
-            return sum + discountedPrice * item.qauantity
-          }, 0)
-
-          // Total savings
-          const totalSaved = totalOriginal - totalDiscounted
+    <div className="grid items-start gap-6 lg:grid-cols-[1fr_360px]">
+      {/* Items */}
+      <div className="space-y-4">
+        {data.map((item) => {
+          const product = item.productId;
+          const finalPrice = getPrice(product.price, product.discount || 0);
+          const outOfStock = product.quantity <= 0;
+          const atMax = item.qauantity >= product.quantity;
 
           return (
-            <div className="flex flex-col md:flex-row justify-between items-center gap-6">
+            <Card key={item._id} className="rounded-2xl! border-slate-200!">
+              <div className="flex flex-col gap-4 sm:flex-row sm:items-center">
+                <Link
+                  href={product.slug ? `/product/${product.slug}` : "/products"}
+                  className="relative h-24 w-24 shrink-0 overflow-hidden rounded-xl bg-slate-100 sm:h-28 sm:w-28"
+                >
+                  <Image
+                    src={product.image}
+                    alt={product.title}
+                    fill
+                    sizes="112px"
+                    className="object-cover"
+                  />
+                </Link>
 
-              {/* Left */}
-              <div>
-                <h2 className="text-xl font-semibold">Cart Summary</h2>
-                <p className="text-gray-500 text-sm">
-                  Review your cart items before checkout
-                </p>
-
-                {totalSaved > 0 && (
-                  <p className="mt-2 text-green-600 font-medium">
-                    🎉 Aapne ₹{totalSaved.toFixed(0)} save kiye hain!
+                <div className="min-w-0 flex-1">
+                  <Link
+                    href={product.slug ? `/product/${product.slug}` : "/products"}
+                    className="line-clamp-1 text-base font-semibold capitalize text-slate-900 hover:text-indigo-600"
+                  >
+                    {product.title}
+                  </Link>
+                  <p className="mt-1 line-clamp-1 text-sm text-slate-500">
+                    {product.description}
                   </p>
-                )}
-              </div>
 
-              {/* Right */}
-              <div className="text-right space-y-2 min-w-50">
-                <div className="flex justify-between gap-6 text-gray-600">
-                  <span>Total Price</span>
-                  <span>₹{totalOriginal.toFixed(0)}</span>
+                  <div className="mt-2 flex flex-wrap items-center gap-2">
+                    <span className="font-bold text-indigo-600">
+                      {formatINR(finalPrice)}
+                    </span>
+                    {product.discount ? (
+                      <>
+                        <span className="text-sm text-slate-400 line-through">
+                          {formatINR(product.price)}
+                        </span>
+                        <Tag color="green" className="rounded-full!">
+                          {product.discount}% off
+                        </Tag>
+                      </>
+                    ) : null}
+                    {outOfStock && (
+                      <Tag color="red" className="rounded-full!">
+                        Out of stock — remove to checkout
+                      </Tag>
+                    )}
+                  </div>
                 </div>
 
-                <div className="flex justify-between gap-6 text-green-600">
-                  <span>Discount</span>
-                  <span>- ₹{totalSaved.toFixed(0)}</span>
+                <div className="flex items-center justify-between gap-4 sm:flex-col sm:items-end">
+                  <div className="flex items-center rounded-full border border-slate-300 bg-white">
+                    <Button
+                      type="text"
+                      shape="circle"
+                      icon={<MinusOutlined />}
+                      aria-label="Decrease quantity"
+                      loading={busy?.id === product._id && busy.action === "dec"}
+                      disabled={item.qauantity <= 1 || outOfStock}
+                      onClick={() => updateQuantity(product._id, "dec")}
+                    />
+                    <span className="w-8 text-center font-semibold">
+                      {item.qauantity}
+                    </span>
+                    <Button
+                      type="text"
+                      shape="circle"
+                      icon={<PlusOutlined />}
+                      aria-label="Increase quantity"
+                      loading={busy?.id === product._id && busy.action === "inc"}
+                      disabled={atMax || outOfStock}
+                      onClick={() => updateQuantity(product._id, "inc")}
+                    />
+                  </div>
+
+                  <div className="text-right">
+                    <p className="text-xs text-slate-400">Item total</p>
+                    <p className="font-semibold text-slate-900">
+                      {formatINR(finalPrice * item.qauantity)}
+                    </p>
+                  </div>
                 </div>
 
-                <hr />
-
-                <div className="flex justify-between gap-6 font-bold text-lg">
-                  <span>Grand Total</span>
-                  <span className="text-green-700">
-                    ₹{totalDiscounted.toFixed(0)}
-                  </span>
-                </div>
-                <Pay
-                  amount={totalDiscounted}
-                  orders={orders}
+                <Button
+                  type="text"
+                  danger
+                  icon={<DeleteOutlined />}
+                  aria-label="Remove from cart"
+                  loading={busy?.id === product._id && busy.action === "remove"}
+                  onClick={() => removeItem(product._id)}
+                  className="self-start sm:self-center"
                 />
-
               </div>
+            </Card>
+          );
+        })}
+      </div>
 
-            </div>
-          )
-        })()}
+      {/* Summary */}
+      <Card className="rounded-2xl! border-slate-200! lg:sticky lg:top-24">
+        <h2 className="text-lg font-semibold text-slate-900">Order summary</h2>
+        <p className="mt-1 text-sm text-slate-500">
+          Review your items before checkout.
+        </p>
+
+        <div className="mt-5 space-y-2 text-sm">
+          <div className="flex justify-between text-slate-600">
+            <span>Total price</span>
+            <span>{formatINR(totalOriginal)}</span>
+          </div>
+          <div className="flex justify-between text-emerald-600">
+            <span>Discount</span>
+            <span>- {formatINR(totalSaved)}</span>
+          </div>
+
+          <Divider className="my-3! border-slate-200!" />
+
+          <div className="flex items-center justify-between">
+            <span className="font-semibold text-slate-900">Grand total</span>
+            <span className="text-xl font-extrabold text-indigo-600">
+              {formatINR(totalPayable)}
+            </span>
+          </div>
+        </div>
+
+        {totalSaved > 0 && (
+          <p className="mt-3 rounded-lg bg-emerald-50 px-3 py-2 text-sm font-medium text-emerald-700">
+            You save {formatINR(totalSaved)} on this order
+          </p>
+        )}
+
+        <div className="mt-5">
+          <Pay amount={totalPayable} />
+        </div>
+
+        <p className="mt-3 text-center text-xs text-slate-400">
+          Secure payment via Razorpay
+        </p>
       </Card>
+    </div>
+  );
+};
 
-</div>
-
-
-  )
-}
-
-export default Carts
+export default Carts;

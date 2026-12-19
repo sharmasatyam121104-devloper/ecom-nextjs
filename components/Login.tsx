@@ -1,174 +1,216 @@
-'use client'
+"use client";
+
+import clientCatchError from "@/lib/client-catch-error";
 import {
   GoogleOutlined,
   LockOutlined,
   MailOutlined,
-} from '@ant-design/icons'
-import { Button, Card, Divider, Form, Input } from 'antd'
-import Image from 'next/image'
-import Link from 'next/link'
-import Logo from './shared/Logo'
-import { getSession, signIn } from 'next-auth/react'
-import clientCatchError from '@/lib/client-catch-error'
-import { useRouter } from 'next/navigation'
-import { useState } from 'react'
+  SafetyCertificateOutlined,
+  TruckOutlined,
+  WalletOutlined,
+} from "@ant-design/icons";
+import { App, Button, Divider, Form, Input } from "antd";
+import { getSession, signIn } from "next-auth/react";
+import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { useState } from "react";
+import Logo from "./shared/Logo";
 
-
-
-interface LoginValueInterfce {
-    email:string
-    password: string
+interface LoginValues {
+  email: string;
+  password: string;
 }
+
+const isSafeCallback = (value: string | null): value is string =>
+  !!value && value.startsWith("/") && !value.startsWith("//");
 
 const Login = () => {
-  const router = useRouter()
-  const [loading, setLoading] = useState(false)
+  const router = useRouter();
+  const { message } = App.useApp();
+  const [loading, setLoading] = useState<"credentials" | "google" | null>(null);
 
-  //handle login function
-  const login = async(values: LoginValueInterfce) => {
+  const callbackUrl =
+    typeof window !== "undefined"
+      ? new URLSearchParams(window.location.search).get("callbackUrl")
+      : null;
+
+  const login = async (values: LoginValues) => {
     try {
-          setLoading(true)
-          const payLoad = {
-            ...values,
-            redirect: false,
-          }
-          await signIn("credentials", payLoad)
-          const session = await getSession()
+      setLoading("credentials");
+      const result = await signIn("credentials", {
+        ...values,
+        redirect: false,
+      });
 
-          if(!session) {
-            throw new Error("Failed to login user")
-          }
-
-          if(session.user.role === "user") {
-            return router.replace("/")
-          }
-
-          if(session.user.role === "admin") {
-            return router.replace("/admin/orders")
-          }
-    } 
-    catch (error) {
-      clientCatchError(error)
-    }
-    finally{
-      setLoading(false)
-    }
-  }
-
-  //handle login with google
-  const loginWithGoogle = async() => {
-    try {
-      setLoading(true)
-      const payLoad = {
-        redirect: true,
-        callbackUrl: "/",
+      if (!result || result.error) {
+        message.error("Invalid email or password");
+        return;
       }
-       await signIn('google', payLoad)
-    } 
-    catch (error) {
-      clientCatchError(error)
+
+      const session = await getSession();
+      if (!session?.user) {
+        message.error("Could not start your session. Please try again.");
+        return;
+      }
+
+      if (isSafeCallback(callbackUrl)) {
+        router.replace(callbackUrl);
+        return;
+      }
+
+      router.replace(session.user.role === "admin" ? "/admin/orders" : "/");
+    } catch (error) {
+      clientCatchError(error);
+    } finally {
+      setLoading(null);
     }
-    finally{
-      setLoading(true)
+  };
+
+  const loginWithGoogle = async () => {
+    try {
+      setLoading("google");
+      await signIn("google", {
+        callbackUrl: isSafeCallback(callbackUrl) ? callbackUrl : "/",
+      });
+    } catch (error) {
+      clientCatchError(error);
+    } finally {
+      setLoading(null);
     }
-  }
+  };
 
   return (
-    <div className="min-h-screen flex items-center justify-center bg-gray-100 px-4">
-      <Card className="w-full max-w-5xl shadow-xl rounded-2xl overflow-hidden">
-        <div className="grid grid-cols-1 md:grid-cols-2">
+    <div className="flex min-h-screen bg-slate-50">
+      {/* Brand panel */}
+      <aside className="relative hidden w-1/2 max-w-xl flex-col justify-between overflow-hidden bg-gradient-to-br from-indigo-700 via-indigo-600 to-violet-600 p-12 lg:flex">
+        <div className="pointer-events-none absolute -right-20 -top-20 h-64 w-64 rounded-full bg-white/10 blur-2xl" />
+        <div className="pointer-events-none absolute -bottom-24 -left-16 h-72 w-72 rounded-full bg-fuchsia-400/20 blur-3xl" />
 
-          {/* LEFT IMAGE */}
-          <div className="hidden md:flex items-center justify-center ">
-            <Image
-              src="/images/signup.png"
-              alt="signup"
-              width={500}
-              height={500}
-              className="object-contain rounded-l-2xl "
-              priority
-            />
-          </div>
+        <Link href="/" className="relative text-xl font-black tracking-tight text-white">
+          Ecom Shops
+        </Link>
 
-          {/* RIGHT FORM */}
-          <div className="p-8">
-            <div className='flex items-center justify-center flex-col gap-4'>
-                <Logo/>
-            <h2 className="text-2xl font-semibold mb-6 text-center">
-              Login Now
-            </h2>
-            </div>
+        <div className="relative">
+          <h2 className="text-4xl font-black leading-tight tracking-tight text-white">
+            Shop smarter.
+            <br />
+            Pay safer.
+          </h2>
+          <p className="mt-4 max-w-sm text-indigo-100">
+            Everything you need for a smooth shopping experience — from cart to
+            doorstep.
+          </p>
 
-            <Form layout="vertical" onFinish={login}>
-
-              {/* Email */}
-              <Form.Item
-                label="Email"
-                name="email"
-                rules={[
-                  { required: true, message: 'Please enter email' },
-                  { type: 'email', message: 'Invalid email' }
-                ]}
-              >
-                <Input
-                  size='large'
-                  prefix={<MailOutlined />}
-                  placeholder="Enter your email"
-                />
-              </Form.Item>
-
-              {/* Password */}
-              <Form.Item
-                label="Password"
-                name="password"
-                rules={[{ required: true, message: 'Please enter password' },{ min: 8, message: 'Password must be at least 8 characters' }]}
-              >
-                <Input.Password
-                  size='large'
-                  prefix={<LockOutlined />}
-                  placeholder="Enter your password"
-                />
-              </Form.Item>
-
-              {/* Submit */}
-              <Button 
-                size='middle'
-                loading={loading}
-                disabled={loading}
-                type="primary" 
-                htmlType="submit" block
-                >
-                Login
-              </Button>
-
-              <Divider>OR</Divider>
-
-              {/* Google */}
-              <Button 
-                size='middle'
-                loading={loading}
-                disabled={loading}
-                onClick={loginWithGoogle} 
-                icon={<GoogleOutlined  />} 
-                block 
-                className='hover:text-red-500!'>
-                Continue with Google
-              </Button>
-
-              {/* Redirect */}
-              <p className="text-center mt-4">
-                Don&#39;t have an account?{' '}
-                <Link href="/signup" className="text-blue-600 hover:underline!" as="signup">
-                  Sign Up
-                </Link>
-              </p>
-            </Form>
-          </div>
-
+          <ul className="mt-10 space-y-4 text-sm text-indigo-100">
+            <li className="flex items-center gap-3">
+              <span className="flex h-9 w-9 items-center justify-center rounded-full bg-white/15">
+                <WalletOutlined />
+              </span>
+              Secure Razorpay checkout — UPI, cards and netbanking
+            </li>
+            <li className="flex items-center gap-3">
+              <span className="flex h-9 w-9 items-center justify-center rounded-full bg-white/15">
+                <TruckOutlined />
+              </span>
+              Live order tracking from checkout to delivery
+            </li>
+            <li className="flex items-center gap-3">
+              <span className="flex h-9 w-9 items-center justify-center rounded-full bg-white/15">
+                <SafetyCertificateOutlined />
+              </span>
+              Save your delivery address once, reuse it forever
+            </li>
+          </ul>
         </div>
-      </Card>
-    </div>
-  )
-}
 
-export default Login
+        <p className="relative text-xs text-indigo-200">
+          © {new Date().getFullYear()} Ecom Shops
+        </p>
+      </aside>
+
+      {/* Form panel */}
+      <main className="flex flex-1 items-center justify-center px-4 py-10 sm:px-8">
+        <div className="w-full max-w-md">
+          <div className="mb-8 flex justify-center lg:hidden">
+            <Logo />
+          </div>
+
+          <h1 className="text-2xl font-bold tracking-tight text-slate-900">
+            Welcome back
+          </h1>
+          <p className="mt-1 text-sm text-slate-500">
+            Log in to continue shopping.
+          </p>
+
+          <Form
+            layout="vertical"
+            onFinish={login}
+            requiredMark={false}
+            className="mt-8"
+            size="large"
+          >
+            <Form.Item
+              label="Email"
+              name="email"
+              rules={[
+                { required: true, message: "Please enter your email" },
+                { type: "email", message: "Please enter a valid email" },
+              ]}
+            >
+              <Input prefix={<MailOutlined />} placeholder="you@example.com" />
+            </Form.Item>
+
+            <Form.Item
+              label="Password"
+              name="password"
+              rules={[{ required: true, message: "Please enter your password" }]}
+            >
+              <Input.Password
+                prefix={<LockOutlined />}
+                placeholder="Your password"
+              />
+            </Form.Item>
+
+            <Button
+              type="primary"
+              htmlType="submit"
+              block
+              loading={loading === "credentials"}
+              disabled={loading !== null}
+              className="mt-2"
+            >
+              Login
+            </Button>
+
+            <Divider plain className="text-xs! text-slate-400!">
+              OR
+            </Divider>
+
+            <Button
+              size="large"
+              block
+              icon={<GoogleOutlined />}
+              loading={loading === "google"}
+              disabled={loading !== null}
+              onClick={loginWithGoogle}
+            >
+              Continue with Google
+            </Button>
+          </Form>
+
+          <p className="mt-8 text-center text-sm text-slate-500">
+            Don&apos;t have an account?{" "}
+            <Link
+              href="/signup"
+              className="font-semibold text-indigo-600 hover:text-indigo-700"
+            >
+              Sign up
+            </Link>
+          </p>
+        </div>
+      </main>
+    </div>
+  );
+};
+
+export default Login;

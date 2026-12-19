@@ -1,5 +1,9 @@
-const getPrice = (price: number,discount:number)=>{
-    const discountPrice = (price*discount)/100
-    return price - discountPrice
-}
-export default getPrice
+export const clampDiscount = (discount: number | undefined) =>
+  Math.min(Math.max(discount ?? 0, 0), 100);
+
+const getPrice = (price: number, discount = 0) => {
+  const clamped = clampDiscount(discount);
+  return Math.round((price - (price * clamped) / 100) * 100) / 100;
+};
+
+export default getPrice;

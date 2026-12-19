@@ -1,67 +1,47 @@
-const db = `${process.env.DB_URL}/${process.env.DB_NAME}`
-import mongoose from "mongoose";
-mongoose.connect(db)
-
-import IdInterface from "@/interfaces/id.interface";
-import serverCatchError from "@/lib/server-catch-error";
+import { NextRequest, NextResponse } from "next/server";
+import { connectDB } from "@/lib/db";
 import OrderModel from "@/models/order.model";
-import { NextRequest, NextResponse as res } from "next/server";
-import { getServerSession } from "next-auth";
-import { authOptions } from "../../auth/[...nextauth]/route";
+import { getAuth } from "@/lib/auth-guard";
+import serverCatchError from "@/lib/server-catch-error";
+import { isValidObjectId } from "@/lib/validators";
 
-//Upadte staus of order
-export const PUT = async(req: NextRequest, context: IdInterface)=>{
-    try {
-        const { id } = await context.params
-        const orderId = id
-        const body = await req.json()
-        const status = body.status
-        const session = await getServerSession(authOptions)
+const VALID_STATUSES = ["processing", "dispatched", "delivered", "returned"];
 
-        //protected api 
-        if(!session) {
-            return res.json(
-                { error: "Unauthorized" },
-                { status: 401 }
-            )
-        }
+// Update the status of an order (admin only)
+export async function PUT(
+  req: NextRequest,
+  context: { params: Promise<{ id: string }> }
+) {
+  try {
+    const auth = await getAuth("admin");
+    if (auth.error) return auth.error;
 
-        if(session.user.role !== "admin") {
-            return res.json(
-                { error: "Unauthorized" },
-                { status: 401 }
-            )
-        }
-
-
-        if(!status) {
-            return res.json(
-                { error: "Status not given" },
-                { status: 404 }
-            )
-        }
-        
-        if(!orderId) {
-            return res.json(
-                { error: "OrderId not given" },
-                { status: 404 }
-            )
-        }
-
-        const order = await OrderModel.findById(orderId)
-
-        if(!order) {
-            return res.json(
-                { error: "order not found.!" },
-                { status: 404 }
-            )
-        }
-
-        const updatedOrder = await OrderModel.findByIdAndUpdate(orderId, {status: status}, {new: true})
-        return res.json(updatedOrder)
-
-    } 
-    catch (error) {
-        serverCatchError(error)    
+    const { id } = await context.params;
+    if (!isValidObjectId(id)) {
+      return NextResponse.json({ message: "Invalid order id" }, { status: 400 });
     }
+
+    const body = await req.json().catch(() => ({}));
+    const status = body?.status;
+
+    if (!VALID_STATUSES.includes(status)) {
+      return NextResponse.json({ message: "Invalid order status" }, { status: 400 });
+    }
+
+    await connectDB();
+
+    const order = await OrderModel.findByIdAndUpdate(
+      id,
+      { status },
+      { new: true, runValidators: true }
+    );
+
+    if (!order) {
+      return NextResponse.json({ message: "Order not found" }, { status: 404 });
+    }
+
+    return NextResponse.json(order);
+  } catch (error) {
+    return serverCatchError(error);
+  }
 }

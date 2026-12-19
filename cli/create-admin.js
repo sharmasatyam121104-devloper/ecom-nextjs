@@ -91,6 +91,8 @@ const createRole = async (role, db, client) => {
     // Check if user cancelled (Ctrl+C)
     if (Object.keys(input).length < 3) throw new Error("Operation cancelled by user")
 
+    input.fullname = input.fullname.trim()
+    input.email = input.email.trim().toLowerCase()
     input.password = await bcrypt.hash(input.password, 12)
     input.role = role
     input.createdAt = new Date()
@@ -98,6 +100,9 @@ const createRole = async (role, db, client) => {
     input.__v = 0
 
     const User = db.collection("users")
+    const existing = await User.findOne({ email: input.email })
+    if (existing) throw new Error("A user with this email already exists")
+
     await User.insertOne(input)
 
     printSuccess(`${role.toUpperCase()} ACCOUNT CREATED SUCCESSFULLY`)

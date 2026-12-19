@@ -1,12 +1,14 @@
-import { NextResponse as res } from "next/server"
+import { NextResponse } from "next/server";
 
-const serverCatchError = (error: unknown, status: number = 500)=>{
+const serverCatchError = (error: unknown, status: number = 500) => {
+  console.error("[api] unhandled error:", error);
 
-    if(error instanceof Error) {
-        return res.json({message: error.message},{status})
-    }
+  const message =
+    status < 500 && error instanceof Error
+      ? error.message
+      : "Something went wrong. Please try again.";
 
-    return res.json({message: "Internal server errror"}, {status})
-}
+  return NextResponse.json({ message }, { status });
+};
 
-export default serverCatchError
+export default serverCatchError;

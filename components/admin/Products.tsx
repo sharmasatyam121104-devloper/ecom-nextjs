@@ -1,314 +1,539 @@
-'use client'
-import clientCatchError from '@/lib/client-catch-error'
+"use client";
+
+import ProductsResponseInterface from "@/interfaces/productDataRes.interface";
+import clientCatchError from "@/lib/client-catch-error";
+import { debounce } from "@/lib/debounce";
+import fetcher from "@/lib/fetcher";
+import { formatINR } from "@/lib/format";
+import getPrice from "@/lib/priceCalculate";
 import {
   ArrowRightOutlined,
   DeleteOutlined,
   EditOutlined,
   PlusOutlined,
-  SaveOutlined,
-  UploadOutlined
-} from '@ant-design/icons'
+  SearchOutlined,
+  ShopOutlined,
+  UploadOutlined,
+} from "@ant-design/icons";
 import {
-  Button, Card, Divider, Form, Input, InputNumber,
-  message, Modal, Pagination, Popconfirm, Result, Skeleton, Tag, Upload
-} from 'antd'
-import Image from 'next/image'
-import { useState } from 'react'
-import type { UploadFile } from "antd/es/upload/interface"
-import axios from 'axios'
-import useSWR, { mutate } from 'swr'
-import fetcher from '@/lib/fetcher'
-import { debounce } from 'lodash'
-import getPrice from '@/lib/priceCalculate'
-
-interface UploadValue {
-  file: UploadFile
-}
+  App,
+  Button,
+  Card,
+  Divider,
+  Empty,
+  Form,
+  Input,
+  InputNumber,
+  Modal,
+  Pagination,
+  Popconfirm,
+  Result,
+  Skeleton,
+  Tag,
+  Upload,
+} from "antd";
+import axios from "axios";
+import Image from "next/image";
+import { useMemo, useState } from "react";
+import useSWR, { mutate } from "swr";
 
 interface ProductFormValues {
-  title: string
-  description: string
-  price: number
-  discount: number
-  image: UploadValue
-  quantity: number
+  title: string;
+  description: string;
+  price: number;
+  discount: number;
+  quantity: number;
 }
 
-interface ProductInterface {
-  _id:string
-  title: string
-  description: string
-  price: number
-  discount?: number
-  slug?:string
-  image:string
-  quantity:number
-}
-
-interface ProductsResponse {
-  products: ProductInterface[]
-  totalNoProduct: number
-}
+const MAX_IMAGE_BYTES = 2 * 1024 * 1024;
+const IMAGE_TYPES = ["image/jpeg", "image/png", "image/webp", "image/gif"];
 
 const Products = () => {
-  const [open, setOpen] = useState(false)
-  const [page, setPage] = useState(1)
-  const [limit, setLimit] = useState(3)
-  const [editId, setEditId] = useState<string | null>(null)
-  const [productForm] = Form.useForm()
+  const { message } = App.useApp();
+  const [open, setOpen] = useState(false);
+  const [page, setPage] = useState(1);
+  const [limit, setLimit] = useState(8);
+  const [search, setSearch] = useState("");
+  const [editId, setEditId] = useState<string | null>(null);
+  const [imageFile, setImageFile] = useState<File | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [busyId, setBusyId] = useState<string | null>(null);
+  const [productForm] = Form.useForm<ProductFormValues>();
 
-  const {data, error, isLoading} = useSWR<ProductsResponse>(
-    `/api/product?page=${page}&limit=${limit}`,
+  const onSearchChange = useMemo(
+    () =>
+      debounce((value: string) => {
+        setSearch(value);
+        setPage(1);
+      }, 400),
+    []
+  );
+
+  const key = `/api/product?page=${page}&limit=${limit}${
+    search ? `&search=${encodeURIComponent(search)}` : ""
+  }`;
+
+  const { data, error, isLoading } = useSWR<ProductsResponseInterface>(
+    key,
     fetcher
-  )
+  );
 
-  const products = data?.products ?? []
-  const totalNoProduct = data?.totalNoProduct ?? 0
+  const products = data?.products ?? [];
+  const total = data?.totalNoProduct ?? 0;
 
-  const onSearch = debounce(async(e: React.ChangeEvent<HTMLInputElement>)=>{
+  const refresh = () => {
+    mutate(key);
+    mutate("/");
+  };
+
+  const handleClose = () => {
+    setOpen(false);
+    setEditId(null);
+    setImageFile(null);
+    productForm.resetFields();
+  };
+
+  const handleCreateProduct = async (values: ProductFormValues) => {
     try {
-      const value = e.target.value.trim()
-      const {data} = await axios.get(`/api/product?search=${value}&page=${page}&limit=${limit}`)
-      // Agar search karna hai to local state use karo
-      // ya SWR mutate karo
-      mutate(`/api/product?page=${page}&limit=${limit}`, data, false)
-    } 
-    catch (error) {
-      clientCatchError(error)  
-    }
-  },500)
-
-  const handleClose = ()=>{
-    setOpen(false)
-    setEditId(null)
-    productForm.resetFields()
-  }
-
-  const handleCreateProduct = async(values: ProductFormValues)=>{ 
-    try {
-      const imageFile: File | undefined = values.image?.file?.originFileObj
       if (!imageFile) {
-        message.error("Image is required")
-        return
+        message.error("Please choose a product image");
+        return;
       }
-      const formData = new FormData()
-      formData.append("title", values.title)
-      formData.append("description", values.description)
-      formData.append("price", String(values.price))
-      formData.append("discount", String(values.discount))
-      formData.append("quantity", String(values.quantity))
-      formData.append("image", imageFile)
-        
-      await axios.post('/api/product', formData)
-      message.success("Product added successfully !")
-      handleClose()
-      mutate(`/api/product?page=${page}&limit=${limit}`)
-    } 
-    catch (error) {
-      clientCatchError(error)
+      setSaving(true);
+      const formData = new FormData();
+      formData.append("title", values.title);
+      formData.append("description", values.description);
+      formData.append("price", String(values.price));
+      formData.append("discount", String(values.discount ?? 0));
+      formData.append("quantity", String(values.quantity));
+      formData.append("image", imageFile);
+
+      await axios.post("/api/product", formData);
+      message.success("Product added");
+      handleClose();
+      refresh();
+    } catch (error) {
+      clientCatchError(error);
+    } finally {
+      setSaving(false);
     }
-  }
+  };
 
-  const handlePaginate = (page: number)=>{
-    setPage(page)
-    setLimit(limit)
-  }
-
-  const handleDeleteProduct = async(id:string)=>{
+  const handleSaveProduct = async (values: ProductFormValues) => {
     try {
-      await axios.delete(`/api/product/${id}`)
-      mutate(`/api/product?page=${page}&limit=${limit}`)
-      message.success("Product deleted successfully.!")
-    } 
-    catch (error) {
-      clientCatchError(error)  
+      setSaving(true);
+      await axios.put(`/api/product/${editId}`, {
+        title: values.title,
+        description: values.description,
+        price: values.price,
+        discount: values.discount ?? 0,
+        quantity: values.quantity,
+      });
+      message.success("Product updated");
+      handleClose();
+      refresh();
+    } catch (error) {
+      clientCatchError(error);
+    } finally {
+      setSaving(false);
     }
-  }
+  };
 
-  const handleEditProduct = (product:ProductInterface)=>{
-    setEditId(product._id)
-    setOpen(true)
-    productForm.setFieldsValue(product)
-  }
-
-  const handleSaveProduct = async(value: ProductFormValues)=>{
+  const handleDeleteProduct = async (id: string) => {
     try {
-      await axios.put(`/api/product/${editId}`, value)
-      handleClose()
-      mutate(`/api/product?page=${page}&limit=${limit}`)
-      message.success("Product edited successfully.!")
-    } 
-    catch (error) {
-      clientCatchError(error)  
+      setBusyId(id);
+      await axios.delete(`/api/product/${id}`);
+      message.success("Product deleted");
+      refresh();
+    } catch (error) {
+      clientCatchError(error);
+    } finally {
+      setBusyId(null);
     }
-  }
+  };
 
-  const handleChangeImage = async(id:string)=>{
-    try {
-      const input = document.createElement("input")
-      input.type = "file"
-      input.accept = "image/*"
-      input.click()
-      input.onchange = async ()=>{
-        if(!input.files)
-          return message.error("File not selected")
-        const file = input.files[0]
-        input.remove()
-        const formData = new FormData()
-        formData.append("id", id)
-        formData.append("image", file)
-        await axios.put("/api/product/change-image", formData)
-        mutate(`/api/product?page=${page}&limit=${limit}`)
-        message.success("Image changed successfully")
+  const handleEditProduct = (productId: string) => {
+    const product = products.find((item) => item._id === productId);
+    if (!product) return;
+    setEditId(productId);
+    setImageFile(null);
+    setOpen(true);
+    productForm.setFieldsValue({
+      title: product.title,
+      description: product.description,
+      price: product.price,
+      discount: product.discount ?? 0,
+      quantity: product.quantity,
+    });
+  };
+
+  const handleChangeImage = async (id: string) => {
+    const input = document.createElement("input");
+    input.type = "file";
+    input.accept = IMAGE_TYPES.join(",");
+
+    input.onchange = async () => {
+      const file = input.files?.[0];
+      if (!file) return;
+
+      if (!IMAGE_TYPES.includes(file.type)) {
+        message.error("Use a JPG, PNG, WEBP or GIF image");
+        return;
       }
-    } 
-    catch (error) {
-      clientCatchError(error)  
-    }
-  }
+      if (file.size > MAX_IMAGE_BYTES) {
+        message.error("Image must be 2 MB or smaller");
+        return;
+      }
 
-  if(error){
-    return(
-        <Result
-          status="error"
-          title={error.message || "Something went wrong.!"}
-        />
-    )
-  }
+      try {
+        setBusyId(id);
+        const formData = new FormData();
+        formData.append("id", id);
+        formData.append("image", file);
+        await axios.put("/api/product/change-image", formData);
+        message.success("Image updated");
+        refresh();
+      } catch (error) {
+        clientCatchError(error);
+      } finally {
+        setBusyId(null);
+      }
+    };
 
-  if (isLoading) {
-    return <Skeleton active paragraph={{ rows: 15 }}/>
+    input.click();
+  };
+
+  if (error) {
+    return (
+      <Result
+        status="error"
+        title="Could not load products"
+        subTitle={error.message}
+      />
+    );
   }
 
   return (
-    <div className='flex flex-col gap-8'>
-      <div className='flex justify-between items-center gap-8'>
-        <Input
-          placeholder='Search this site' 
-          size='large'
-          onChange={onSearch}
-          className='w-140!'
-        />
-        <Button onClick={()=>setOpen(true)} type='primary' size='large' icon={<PlusOutlined />} className='bg-indigo-500!'>Add Product</Button>
+    <div className="flex flex-col gap-6">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h1 className="text-xl font-bold text-slate-900 sm:text-2xl">
+            Products
+          </h1>
+          <p className="mt-0.5 text-sm text-slate-500">
+            Manage catalog, stock and discounts.
+          </p>
+        </div>
+        <div className="flex w-full items-center gap-3 sm:w-auto">
+          <Input
+            size="large"
+            allowClear
+            placeholder="Search products..."
+            prefix={<SearchOutlined className="text-slate-400" />}
+            onChange={(event) => onSearchChange(event.target.value.trim())}
+            className="sm:w-72!"
+          />
+          <Button
+            type="primary"
+            size="large"
+            icon={<PlusOutlined />}
+            onClick={() => setOpen(true)}
+            className="shrink-0"
+          >
+            Add product
+          </Button>
+        </div>
       </div>
-      <div className='grid grid-cols-4 gap-4'>
-        {
-          products.map((item:ProductInterface,index:number)=>(
-            <Card
+
+      {isLoading ? (
+        <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+          {Array.from({ length: 8 }).map((_, index) => (
+            <div
               key={index}
-              hoverable
-              cover={
-                <div className='relative w-full h-45'>
-                  <Popconfirm title="Do You Want to Change Image?" onConfirm={()=>handleChangeImage(item._id)}>
-                   <Image src={item.image} loading='eager' fill alt={`product-${item.title}`} className='rounded-t-lg object-cover' sizes="(max-width: 768px) 100vw, (max-width: 1200px) 50vw, 33vw"/>
-                  </Popconfirm>
-                </div>
-              }
-              actions={[
-                <EditOutlined  key="edit" className='text-green-400!' onClick={()=>handleEditProduct(item)}/>,
-                <Popconfirm key="delete"  title="Do You Want to delete this product?" onConfirm={()=>handleDeleteProduct(item._id)}>
-                  <DeleteOutlined className='text-rose-400!' />
-                </Popconfirm>
-              ]}
+              className="rounded-2xl border border-slate-200 p-4"
             >
-              <Card.Meta 
-                title={item.title}
-                description={
-                  <div className='flex gap-2'>
-                    <label>₹{getPrice(item.price,item.discount || 0)}</label>
-                    <del>₹{item.price}</del>
-                    <label>({item.discount}% Off)</label>
+              <Skeleton.Image active className="h-40! w-full!" />
+              <Skeleton active paragraph={{ rows: 2 }} className="mt-4" />
+            </div>
+          ))}
+        </div>
+      ) : products.length === 0 ? (
+        <Empty
+          description={
+            search ? `No products match “${search}”` : "No products yet"
+          }
+        >
+          {!search && (
+            <Button type="primary" onClick={() => setOpen(true)}>
+              Add your first product
+            </Button>
+          )}
+        </Empty>
+      ) : (
+        <>
+          <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+            {products.map((item) => {
+              const finalPrice = getPrice(item.price, item.discount || 0);
+              const outOfStock = item.quantity <= 0;
+
+              return (
+                <Card
+                  key={item._id}
+                  className="group overflow-hidden rounded-2xl! border-slate-200! shadow-sm!"
+                  styles={{ body: { padding: 14 } }}
+                  cover={
+                    <button
+                      type="button"
+                      title="Click to change image"
+                      onClick={() => handleChangeImage(item._id)}
+                      className="relative block h-44 w-full overflow-hidden bg-slate-100"
+                    >
+                      <Image
+                        src={item.image}
+                        alt={item.title}
+                        fill
+                        sizes="(max-width: 640px) 100vw, (max-width: 1024px) 50vw, 25vw"
+                        className="object-cover"
+                      />
+                      {item.discount ? (
+                        <span className="absolute left-2 top-2 rounded-full bg-rose-500 px-2 py-0.5 text-[11px] font-bold text-white">
+                          {item.discount}% OFF
+                        </span>
+                      ) : null}
+                      <span className="absolute inset-x-0 bottom-0 bg-slate-900/60 py-1 text-center text-[11px] font-medium text-white opacity-0 transition group-hover:opacity-100">
+                        {busyId === item._id
+                          ? "Uploading..."
+                          : "Click to change image"}
+                      </span>
+                    </button>
+                  }
+                >
+                  <h3 className="line-clamp-1 text-sm font-semibold capitalize text-slate-900">
+                    {item.title}
+                  </h3>
+
+                  <div className="mt-1 flex items-baseline gap-2">
+                    <span className="font-bold text-indigo-600">
+                      {formatINR(finalPrice)}
+                    </span>
+                    {item.discount ? (
+                      <span className="text-xs text-slate-400 line-through">
+                        {formatINR(item.price)}
+                      </span>
+                    ) : null}
                   </div>
-                }
-              />
-              <Tag className="mt-5!" color="cyan">${item.quantity} PCS</Tag>
-              {/* <Tag className="mt-5!" color="red">Out of stock</Tag> */}
-            </Card>
-          ))
+
+                  <div className="mt-2">
+                    {outOfStock ? (
+                      <Tag color="red" className="rounded-full!">
+                        Out of stock
+                      </Tag>
+                    ) : (
+                      <Tag color="cyan" className="rounded-full!">
+                        {item.quantity} in stock
+                      </Tag>
+                    )}
+                  </div>
+
+                  <Divider className="my-3! border-slate-100!" />
+
+                  <div className="flex items-center justify-between">
+                    <Button
+                      type="text"
+                      size="small"
+                      icon={<EditOutlined />}
+                      onClick={() => handleEditProduct(item._id)}
+                    >
+                      Edit
+                    </Button>
+                    <Popconfirm
+                      title="Delete this product?"
+                      description="This cannot be undone."
+                      okText="Delete"
+                      okButtonProps={{ danger: true }}
+                      onConfirm={() => handleDeleteProduct(item._id)}
+                    >
+                      <Button
+                        type="text"
+                        size="small"
+                        danger
+                        icon={<DeleteOutlined />}
+                        loading={busyId === item._id}
+                      >
+                        Delete
+                      </Button>
+                    </Popconfirm>
+                  </div>
+                </Card>
+              );
+            })}
+          </div>
+
+          <div className="flex flex-col items-center justify-between gap-3 sm:flex-row">
+            <p className="text-sm text-slate-500">
+              Showing {products.length} of {total} products
+            </p>
+            <Pagination
+              current={page}
+              total={total}
+              pageSize={limit}
+              showSizeChanger
+              pageSizeOptions={[8, 12, 16, 24]}
+              onChange={(nextPage, nextLimit) => {
+                setPage(nextPage);
+                setLimit(nextLimit);
+              }}
+            />
+          </div>
+        </>
+      )}
+
+      <Modal
+        open={open}
+        width={680}
+        centered
+        footer={null}
+        onCancel={handleClose}
+        maskClosable={false}
+        destroyOnHidden
+        title={
+          <span className="text-lg font-semibold">
+            {editId ? "Edit product" : "Add a new product"}
+          </span>
         }
-      </div>
+      >
+        <Divider className="my-4! border-slate-100!" />
 
-      <div className='flex justify-end w-full'>
-        <Pagination
-          total={totalNoProduct}
-          onChange={handlePaginate}
-          current={page}
-          pageSizeOptions={[16,32,64,100]}
-          defaultPageSize={limit}
-        />
-      </div>
-
-      <Modal open={open} width={720} centered footer={null} onCancel={handleClose} maskClosable={false}>
-        <h1 className='text-lg font-medium'>Add a new products</h1>
-        <Divider />
-        <Form layout='vertical' onFinish={editId ? handleSaveProduct : handleCreateProduct} form={productForm}>
+        <Form
+          form={productForm}
+          layout="vertical"
+          onFinish={editId ? handleSaveProduct : handleCreateProduct}
+          requiredMark={false}
+        >
           <Form.Item
             label="Product name"
             name="title"
-            rules={[{required: true}]}
-            >
-            <Input size='large' placeholder='Enter product name'/>
+            rules={[{ required: true, message: "Product name is required" }]}
+          >
+            <Input size="large" placeholder="e.g. Wireless headphones" />
           </Form.Item>
 
-          <div className='grid grid-cols-3 gap-6'>  
+          <div className="grid grid-cols-1 gap-x-4 sm:grid-cols-3">
             <Form.Item
-              label="Price"
+              label="Price (₹)"
               name="price"
-              rules={[{required: true, type: "number"}]}
-              className=''
-              >
-              <InputNumber size='large' placeholder='00.00' className='w-full!'/>
+              rules={[{ required: true, message: "Price is required" }]}
+            >
+              <InputNumber
+                size="large"
+                min={0}
+                precision={2}
+                placeholder="999"
+                className="w-full!"
+              />
             </Form.Item>
 
             <Form.Item
-              label="Discount"
+              label="Discount (%)"
               name="discount"
-              rules={[{required: true, type: "number"}]}
-              className=''
-              >
-              <InputNumber size='large' placeholder='20' className='w-full!'/>
+              initialValue={0}
+              rules={[{ required: true, message: "Discount is required" }]}
+            >
+              <InputNumber
+                size="large"
+                min={0}
+                max={100}
+                placeholder="20"
+                className="w-full!"
+              />
             </Form.Item>
-            
+
             <Form.Item
               label="Quantity"
               name="quantity"
-              rules={[{required: true, type: "number"}]}
-              className=''
-              >
-              <InputNumber size='large' placeholder='20' className='w-full!'/>
+              rules={[{ required: true, message: "Quantity is required" }]}
+            >
+              <InputNumber
+                size="large"
+                min={0}
+                placeholder="25"
+                className="w-full!"
+              />
             </Form.Item>
           </div>
 
           <Form.Item
             label="Description"
             name="description"
-            rules={[{required: true}]}
-            className=''
-            >
-            <Input.TextArea rows={5} placeholder='description' className='w-full!'/>
+            rules={[{ required: true, message: "Description is required" }]}
+          >
+            <Input.TextArea
+              rows={4}
+              placeholder="What makes this product great?"
+            />
           </Form.Item>
 
-          {
-            !editId &&
-            <Form.Item name="image" rules={[{required:true}]} >
-              <Upload  fileList={[]}>
-                <Button size='large' icon={<UploadOutlined/>}>Upload Product Image</Button>
+          {!editId && (
+            <Form.Item
+              label="Product image"
+              required
+              extra="JPG, PNG, WEBP or GIF · max 2 MB"
+            >
+              <Upload
+                accept={IMAGE_TYPES.join(",")}
+                maxCount={1}
+                beforeUpload={(file) => {
+                  if (!IMAGE_TYPES.includes(file.type)) {
+                    message.error("Use a JPG, PNG, WEBP or GIF image");
+                    return Upload.LIST_IGNORE;
+                  }
+                  if (file.size > MAX_IMAGE_BYTES) {
+                    message.error("Image must be 2 MB or smaller");
+                    return Upload.LIST_IGNORE;
+                  }
+                  setImageFile(file);
+                  return false;
+                }}
+                onRemove={() => {
+                  setImageFile(null);
+                }}
+                fileList={
+                  imageFile
+                    ? [
+                        {
+                          uid: "-1",
+                          name: imageFile.name,
+                          status: "done" as const,
+                        },
+                      ]
+                    : []
+                }
+              >
+                <Button icon={<UploadOutlined />} size="large">
+                  Choose image
+                </Button>
               </Upload>
             </Form.Item>
-          }
-            
-          <Form.Item>
-            {
-              editId ?
-              <Button  size='large' type="primary" danger htmlType='submit' icon={<SaveOutlined />} className=''>Save Changes</Button>
-              :
-              <Button  size='large' type='primary' htmlType='submit' icon={<ArrowRightOutlined />} className=''>Add Now</Button>
-            }
-          </Form.Item>     
+          )}
+
+          <div className="mt-2 flex justify-end gap-3">
+            <Button size="large" onClick={handleClose}>
+              Cancel
+            </Button>
+            <Button
+              size="large"
+              type="primary"
+              htmlType="submit"
+              loading={saving}
+              icon={editId ? <ShopOutlined /> : <ArrowRightOutlined />}
+            >
+              {editId ? "Save changes" : "Add product"}
+            </Button>
+          </div>
         </Form>
       </Modal>
     </div>
-  )
-}
+  );
+};
 
-export default Products
+export default Products;

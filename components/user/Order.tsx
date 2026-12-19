@@ -1,208 +1,177 @@
-'use client'
+"use client";
 
-import useSWR from 'swr'
-import Image from 'next/image'
-import moment from 'moment'
-import fetcher from '@/lib/fetcher'
-import { Card, Typography, Skeleton, Result, Empty, Button, Tag, Divider } from 'antd'
-import { ShoppingOutlined } from '@ant-design/icons'
-import Link from 'next/link'
-import getPrice from '@/lib/priceCalculate'
+import fetcher from "@/lib/fetcher";
+import { formatINR } from "@/lib/format";
+import getPrice from "@/lib/priceCalculate";
+import { normalizeOrderItems } from "@/lib/order-items";
+import { InboxOutlined, ShopOutlined } from "@ant-design/icons";
+import { Button, Card, Empty, Result, Skeleton, Tag } from "antd";
+import dayjs from "dayjs";
+import Image from "next/image";
+import Link from "next/link";
+import useSWR from "swr";
 
-const { Title, Text } = Typography
-
-export interface UserOrderInterface {
-  _id: string
-  userOrderId: string
-  status: 'processing' | 'dispatched' | 'delivered' | 'returned' | string
-  createdAt: string
-  updatedAt: string
-  discounts: number[]
-  prices: number[]
-  quantity: number[]
-  productIds: {
-    _id: string
-    title: string
-    image: string
-  }[]
-  userId: string
-  __v: number
+interface OrderApiItem {
+  productId: string;
+  title: string;
+  image?: string;
+  price: number;
+  discount?: number;
+  quantity: number;
 }
 
+export interface UserOrderInterface {
+  _id: string;
+  userOrderId: string;
+  status: string;
+  paymentStatus?: string;
+  grossTotal?: number;
+  createdAt: string;
+  items?: OrderApiItem[];
+  productIds?: (string | { _id?: string; title?: string; image?: string })[];
+  prices?: number[];
+  discounts?: number[];
+  quantity?: number[];
+}
+
+const STATUS: Record<string, { label: string; color: string }> = {
+  processing: { label: "Processing", color: "orange" },
+  dispatched: { label: "Dispatched", color: "blue" },
+  delivered: { label: "Delivered", color: "green" },
+  returned: { label: "Returned", color: "red" },
+};
+
 const OrdersPage = () => {
-  const { data, isLoading, error } = useSWR<UserOrderInterface[]>('/api/order', fetcher)
+  // Poll briefly after redirect so the webhook confirmation shows up fast.
+  const { data, isLoading, error } = useSWR<UserOrderInterface[]>(
+    "/api/order",
+    fetcher,
+    { refreshInterval: 5000 }
+  );
 
   if (isLoading) {
-    return (
-      <div className="max-w-4xl mx-auto p-6">
-        <Skeleton active paragraph={{ rows: 8 }} />
-      </div>
-    )
+    return <Skeleton active paragraph={{ rows: 8 }} />;
   }
 
   if (error) {
-    return <Result status="error" title={error.message || 'Something went wrong!'} />
+    return (
+      <Result
+        status="error"
+        title="Could not load your orders"
+        subTitle={error.message}
+      />
+    );
   }
 
-  if (!data || data.length === 0) {
+  if (!data?.length) {
     return (
-      <Empty description="You have not placed any orders yet">
-        <Link href="/">
-          <Button type="primary">Shop Now</Button>
+      <Empty
+        image={<InboxOutlined className="text-6xl text-slate-300" />}
+        description="You haven't placed any orders yet"
+      >
+        <Link href="/products">
+          <Button type="primary" icon={<ShopOutlined />}>
+            Start shopping
+          </Button>
         </Link>
       </Empty>
-    )
-  }
-
-  const getStatusConfig = (status: string) => {
-  switch (status) {
-    case 'processing':
-      return {
-        label: 'Processing',
-        color: 'orange',
-      }
-
-    case 'dispatched':
-      return {
-        label: 'Dispatched',
-        color: 'blue',
-      }
-
-    case 'delivered':
-      return {
-        label: 'Delivered',
-        color: 'green',
-      }
-
-    case 'returned':
-      return {
-        label: 'Returned',
-        color: 'red',
-      }
-
-    default:
-      return {
-        label: 'Unknown',
-        color: 'default',
-      }
-  }
-
-
+    );
   }
 
   return (
-    <div className="max-w-4xl mx-auto px-4 py-8">
-      {/* Header */}
-      <div className="mb-8 flex items-center gap-3">
-        <ShoppingOutlined className="text-3xl text-blue-600" />
-        <Title level={2} style={{ margin: 0 }}>
-          My Orders
-        </Title>
-      </div>
-
-      {/* Orders */}
+    <div className="space-y-5">
       {data.map((order) => {
-        let totalMRP = 0
-        let totalSaved = 0
-        let totalPayable = 0
-
-        order.productIds.forEach((_, index) => {
-          const price = order.prices[index]
-          const qty = order.quantity[index]
-          const discount = order.discounts[index]
-
-          const mrp = price * qty
-          const discountAmount = (mrp * discount) / 100
-          const finalPrice = mrp - discountAmount
-
-          totalMRP += mrp
-          totalSaved += discountAmount
-          totalPayable += finalPrice
-        })
-
-        const statusConfig = getStatusConfig(order.status)
+        const items = normalizeOrderItems(order);
+        const mrp = items.reduce((sum, i) => sum + i.price * i.quantity, 0);
+        const payable =
+          order.grossTotal ??
+          items.reduce(
+            (sum, i) => sum + getPrice(i.price, i.discount) * i.quantity,
+            0
+          );
+        const saved = Math.max(0, mrp - payable);
+        const status = STATUS[order.status] ?? {
+          label: order.status || "Unknown",
+          color: "default",
+        };
 
         return (
-          <Card key={order._id} hoverable className="mb-6!">
-            {/* Order Info */}
-            <div className="flex justify-between items-start mb-4 ">
+          <Card key={order._id} className="rounded-2xl! border-slate-200!">
+            <div className="flex flex-wrap items-start justify-between gap-3">
               <div>
-                <Text strong>
-                  Order ID: {order.userOrderId.slice(-6).toUpperCase()}
-                </Text>
-                <br />
-                <Text type="secondary" className="text-xs">
-                  Placed on {moment(order.createdAt).format('DD MMM YYYY, hh:mm A')}
-                </Text>
+                <p className="font-semibold text-slate-900">
+                  Order #{order.userOrderId?.slice(-6).toUpperCase()}
+                </p>
+                <p className="mt-0.5 text-xs text-slate-500">
+                  Placed on{" "}
+                  {dayjs(order.createdAt).format("DD MMM YYYY, hh:mm A")}
+                </p>
               </div>
-              <Tag color={statusConfig.color}>
-                {statusConfig.label}
+              <Tag color={status.color} className="rounded-full! px-3!">
+                {status.label}
               </Tag>
             </div>
 
-            <Divider />
-
-            {/* Products */}
-            {order.productIds.map((product, index) => {
-              const price = order.prices[index]
-              const qty = order.quantity[index]
-              const discount = order.discounts[index]
-              const finalPrice = getPrice(price * qty, discount)
-
-              return (
-                <div key={product._id} className="flex gap-4 mb-5">
-                  {/* Product Image */}
-                  <div className="relative h-20 w-20 shrink-0">
-                    <Image
-                      src={product.image}
-                      alt={product.title}
-                      fill
-                      className="rounded-lg object-cover border"
-                    />
+            <div className="mt-4 divide-y divide-slate-100">
+              {items.map((item, index) => (
+                <div
+                  key={`${item.productId}-${index}`}
+                  className="flex items-center gap-3 py-3"
+                >
+                  <div className="relative h-16 w-16 shrink-0 overflow-hidden rounded-lg bg-slate-100">
+                    {item.image ? (
+                      <Image
+                        src={item.image}
+                        alt={item.title}
+                        fill
+                        sizes="64px"
+                        className="object-cover"
+                      />
+                    ) : (
+                      <div className="flex h-full w-full items-center justify-center text-slate-400">
+                        <ShopOutlined />
+                      </div>
+                    )}
                   </div>
 
-                  {/* Product Details */}
-                  <div className="flex-1">
-                    <Text strong>{product.title}</Text>
-
-                    <div className="mt-1 flex flex-wrap gap-3">
-                      <Tag>Qty: {qty}</Tag>
-                      <Tag>Price: ₹{price}</Tag>
-                      <Tag>Discount: {discount}%</Tag>
-                    </div>
-
-                    <Text className="block mt-2 font-semibold text-green-600">
-                      Final Price: ₹{finalPrice.toLocaleString()}
-                    </Text>
+                  <div className="min-w-0 flex-1">
+                    <p className="line-clamp-1 text-sm font-medium text-slate-900">
+                      {item.title}
+                    </p>
+                    <p className="mt-0.5 text-xs text-slate-500">
+                      Qty {item.quantity} · {formatINR(item.price)}
+                      {item.discount ? ` · ${item.discount}% off` : ""}
+                    </p>
                   </div>
+
+                  <p className="text-sm font-semibold text-slate-900">
+                    {formatINR(getPrice(item.price, item.discount) * item.quantity)}
+                  </p>
                 </div>
-              )
-            })}
-            <Divider />
-
-            <div className="flex flex-col gap-2 text-right">
-              <p>
-                <span className="text-gray-500">Total MRP:</span>{' '}
-                <span className="font-medium">₹{Math.round(totalMRP).toLocaleString()}</span>
-              </p>
-
-              <p className="text-green-600">
-                You Saved: ₹{Math.round(totalSaved).toLocaleString()}
-              </p>
-
-              <p className="text-lg font-semibold">
-                Total Payable Amount:{' '}
-                <span className="text-blue-600">
-                  ₹{Math.round(totalPayable).toLocaleString()}
-                </span>
-              </p>
+              ))}
             </div>
 
+            <div className="mt-3 flex flex-wrap items-center justify-end gap-x-6 gap-y-1 border-t border-slate-100 pt-3 text-sm">
+              <span className="text-slate-500">
+                MRP {formatINR(mrp)}
+              </span>
+              {saved > 0 && (
+                <span className="font-medium text-emerald-600">
+                  Saved {formatINR(saved)}
+                </span>
+              )}
+              <span className="font-semibold text-slate-900">
+                Paid{" "}
+                <span className="text-base text-indigo-600">
+                  {formatINR(payable)}
+                </span>
+              </span>
+            </div>
           </Card>
-        )
+        );
       })}
     </div>
-  )
-}
+  );
+};
 
-export default OrdersPage
+export default OrdersPage;

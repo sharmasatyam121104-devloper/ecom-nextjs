@@ -1,134 +1,91 @@
-'use client'
+"use client";
 
-import clientCatchError from "@/lib/client-catch-error"
-import axios from "axios"
-import { Button, message } from "antd"
-import { useRazorpay, RazorpayOrderOptions } from "react-razorpay"
-import { useSession } from "next-auth/react"
-import { FC } from "react"
-import { useRouter } from 'next/navigation'
+import clientCatchError from "@/lib/client-catch-error";
+import { formatINR } from "@/lib/format";
+import { LockOutlined } from "@ant-design/icons";
+import { App, Button } from "antd";
+import axios from "axios";
+import { useSession } from "next-auth/react";
+import { useRouter } from "next/navigation";
+import { FC, useState } from "react";
+import { useRazorpay, type RazorpayOrderOptions } from "react-razorpay";
+import { mutate } from "swr";
 
-interface OrderPayInterface {
-    productId: string
-    price: number
-    discount: number
-    quantity: number,
-}
-
-
-type RazorpayPaymentResponse = {
-  razorpay_payment_id: string
-  razorpay_order_id: string
-  razorpay_signature: string
-}
-
-type RazorpayPaymentErrorResponse = {
-  code: string
-  description: string
-  source: string
-  step: string
-  reason: string
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  metadata: any
-}
-
-// Razorpay notes interface
-interface ModifiedRazorpayInterface extends RazorpayOrderOptions {
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  notes: any
-}
 interface PayInterface {
-  amount: number
-  orders: OrderPayInterface[]
-  onSuccess?: (payload: RazorpayPaymentResponse) => void
-  onFailed?: (payload: RazorpayPaymentErrorResponse) => void
+  amount: number;
 }
 
-const Pay: FC<PayInterface> = ({ amount, orders, onSuccess, onFailed }) => {
-  const { Razorpay } = useRazorpay()
-  const session = useSession()
-  const router = useRouter()
+const Pay: FC<PayInterface> = ({ amount }) => {
+  const { message } = App.useApp();
+  const { Razorpay } = useRazorpay();
+  const { data: session } = useSession();
+  const router = useRouter();
+  const [loading, setLoading] = useState(false);
 
-
-  // Checkout handler
-  const handleCheckOut = async () => {
+  const handleCheckout = async () => {
     try {
-      if (!amount || amount <= 0) throw new Error("Invalid amount!")
+      setLoading(true);
 
-        if(!session) {
-          return router.push('/login')
-        }
-
-        if(session.data?.user.role !== "user") {
-          return router.push('/login')
-        }
-            
-        if(!session.data.user.address?.pincode) {
-          router.push('/user/settings')
-          message.warning("Please Provide Address.")
-          return
-        }
-
-      // Create Razorpay order from backend
-      const { data } = await axios.post('/api/razorpay/order', { amount })
-
-        // Transform orders into Razorpay notes format
-        const ordersArray = Array.isArray(orders) ? orders : [orders]
-
-        const ordersPayload = {
-          productIds: ordersArray.map(o => typeof o.productId === 'object' ? o.productId : o.productId),
-          prices: ordersArray.map(o => o.price),
-          discounts: ordersArray.map(o => o.discount || 0),
-          quantity : ordersArray.map(o=> o.quantity)
-        }
-
-      const options: ModifiedRazorpayInterface = {
-        key: process.env.NEXT_PUBLIC_RAZORPAY_KEY_ID!,
-        name: "Ecom Shops",
-        description: "Order Payment",
-        order_id: data.id,
-        amount: data.amount,
-        currency: 'INR',
-        prefill: {
-          name: session.data?.user.name || '',
-          email: session.data?.user.email || '',
-        },
-        notes: {
-          userId: session.data?.user.id,
-          orders: JSON.stringify(ordersPayload)
-        },
-        handler: (response) => {
-          if (onSuccess) {
-            onSuccess(response)
-            router.push('/user/orders')
-          }
-        }
+      const profile = await axios.get("/api/user/profile");
+      if (!profile.data?.address?.pincode) {
+        message.warning("Please save your delivery address before checkout.");
+        router.push("/user/settings");
+        return;
       }
 
-      const rzp = new Razorpay(options)
-      rzp.open()
+      // The server builds the order from the DB cart — the amount is never
+      // trusted from the client.
+      const { data } = await axios.post("/api/razorpay/order", {});
 
-      rzp.on("payment.failed", (payload) => {
-        if (onFailed) onFailed(payload as unknown as RazorpayPaymentErrorResponse)
-      })
+      const options: RazorpayOrderOptions = {
+        key: process.env.NEXT_PUBLIC_RAZORPAY_KEY_ID ?? "",
+        amount: data.amount,
+        currency: data.currency ?? "INR",
+        name: "Ecom Shops",
+        description: "Order payment",
+        order_id: data.id,
+        prefill: {
+          name: session?.user?.name ?? "",
+          email: session?.user?.email ?? "",
+        },
+        theme: { color: "#4f46e5" },
+        handler: () => {
+          mutate("/api/cart");
+          mutate("/api/cart?count=true");
+          mutate("/api/order");
+          message.success("Payment successful — your order is confirmed!");
+          router.push("/user/orders");
+        },
+      };
 
+      const rzp = new Razorpay(options);
+
+      rzp.on("payment.failed", () => {
+        message.error("Payment failed. No money was deducted — please try again.");
+        mutate("/api/order");
+      });
+
+      rzp.open();
     } catch (error) {
-      clientCatchError(error)
+      clientCatchError(error);
+    } finally {
+      setLoading(false);
     }
-  }
+  };
 
   return (
-    <div>
-      <Button
-        type="primary"
-        size="large"
-        className="bg-green-500! hover:bg-green-400! w-full!"
-        onClick={handleCheckOut}
-      >
-        Checkout
-      </Button>
-    </div>
-  )
-}
+    <Button
+      type="primary"
+      size="large"
+      icon={<LockOutlined />}
+      block
+      loading={loading}
+      onClick={handleCheckout}
+      className="mt-2"
+    >
+      Pay {formatINR(amount)}
+    </Button>
+  );
+};
 
-export default Pay
+export default Pay;

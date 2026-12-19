@@ -1,7 +1,13 @@
-import AuthFailed from "@/components/AuthFailed"
+import type { Metadata } from "next";
+import AuthFailed from "@/components/AuthFailed";
+
+export const metadata: Metadata = {
+  title: "Authentication failed",
+  robots: { index: false },
+};
 
 const AuthFailedRouter = () => {
-  return (<AuthFailed />)
-}
+  return <AuthFailed />;
+};
 
-export default AuthFailedRouter
+export default AuthFailedRouter;

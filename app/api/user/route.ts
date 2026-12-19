@@ -1,36 +1,23 @@
-const db = `${process.env.DB_URL}/${process.env.DB_NAME}`
-import mongoose from "mongoose";
-mongoose.connect(db)
-
-import serverCatchError from "@/lib/server-catch-error";
+import { NextResponse } from "next/server";
+import { connectDB } from "@/lib/db";
 import UserModel from "@/models/user.models";
-import { getServerSession } from "next-auth";
-import { NextResponse as res } from "next/server";
-import { authOptions } from "../auth/[...nextauth]/route";
+import { getAuth } from "@/lib/auth-guard";
+import serverCatchError from "@/lib/server-catch-error";
 
-export const GET = async()=>{
-    try {
-        // protected api 
-        const session = await getServerSession(authOptions)
-        if(!session) {
-            return res.json(
-                { error: "Unauthorized" },
-                { status: 401 }
-            )
-        }
-    
-        if(session.user.role !== "admin") {
-            return res.json(
-                { error: "Unauthorized" },
-                { status: 401 }
-            )
-        }
-    
-        const users = await UserModel.find({role: {$ne: "admin"}}).select("-password").sort({createdAt: -1})
-        return res.json(users)
+export async function GET() {
+  try {
+    const auth = await getAuth("admin");
+    if (auth.error) return auth.error;
 
-    } catch (error) {
-        return serverCatchError(error)
-    }
+    await connectDB();
+
+    // password has `select: false` in the schema, so it is never returned.
+    const users = await UserModel.find({ role: { $ne: "admin" } }).sort({
+      createdAt: -1,
+    });
+
+    return NextResponse.json(users);
+  } catch (error) {
+    return serverCatchError(error);
+  }
 }
-

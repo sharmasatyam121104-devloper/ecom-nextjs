@@ -1,165 +1,361 @@
-'use client'
-import 'animate.css';
-import ChildrenInterface from '@/interfaces/children.interfsce';
-import { AntdRegistry } from '@ant-design/nextjs-registry';
-import  { FC } from 'react';
-import Logo from './shared/Logo';
-import Link from 'next/link';
-import { LogoutOutlined, SettingOutlined, ShoppingCartOutlined, UserAddOutlined, UserOutlined } from '@ant-design/icons';
-import { usePathname } from 'next/navigation';
-import { Avatar, Badge, Dropdown, Tooltip } from 'antd';
-import { signOut, useSession } from 'next-auth/react';
-import useSWR from 'swr';
-import fetcher from '@/lib/fetcher';
+"use client";
 
-const menus = [
-  {
-    label: 'Home',
-    href: '/'
-  },
-  {
-    label: 'Products',
-    href: '/products'
-  }
-]
+import ChildrenInterface from "@/interfaces/children.interfsce";
+import fetcher from "@/lib/fetcher";
+import {
+  AppstoreOutlined,
+  HomeOutlined,
+  LogoutOutlined,
+  MenuOutlined,
+  ReconciliationOutlined,
+  SettingOutlined,
+  ShoppingCartOutlined,
+  ShoppingOutlined,
+} from "@ant-design/icons";
+import { Avatar, Badge, Button, Drawer, Dropdown, type MenuProps } from "antd";
+import { signOut, useSession } from "next-auth/react";
+import Link from "next/link";
+import { usePathname } from "next/navigation";
+import { useState } from "react";
+import useSWR from "swr";
+import Logo from "./shared/Logo";
 
-const Layout: FC<ChildrenInterface> = ({children}) => {
-  const pathname = usePathname()
-  const session = useSession()
+const HIDDEN_PREFIXES = ["/admin", "/user", "/login", "/signup", "/auth-failed"];
 
-  const shouldFetchCart =
-  session.data?.user.role === "user" &&
-  (pathname === "/" || pathname.startsWith("/product"))
+const NAV_LINKS = [
+  { label: "Home", href: "/" },
+  { label: "Products", href: "/products" },
+];
 
+const Layout = ({ children }: ChildrenInterface) => {
+  const pathname = usePathname();
+  const { data: session, status } = useSession();
+  const [drawerOpen, setDrawerOpen] = useState(false);
 
-  const { data } = useSWR(
-  shouldFetchCart ? '/api/cart?count=true' : null,
-  shouldFetchCart ? fetcher : null
-  )
+  const isHidden = HIDDEN_PREFIXES.some((prefix) => pathname.startsWith(prefix));
+  const isUser = session?.user?.role === "user";
+  const isAdmin = session?.user?.role === "admin";
 
-  
-  const blacklists = [
-    "/admin",
-    "/login",
-    "/signup",
-    "/user"
-  ]
+  const { data: cartCount } = useSWR<number>(
+    isUser && !isHidden ? "/api/cart?count=true" : null,
+    fetcher
+  );
 
-  const userMenu = {
-    items: [
-      {
-        icon: <UserOutlined/>,
-        label:<Link href='/user/orders' className='capitalize'>{session && session.data?.user.name}</Link>,
-        key: 'fullName'
-      },
-      {
-        icon: <SettingOutlined/>,
-        label: <Link href='/user/settings' className='capitalize'>Settings</Link>,
-        key: 'setting'
-      },
-      {
-        icon: <LogoutOutlined/>,
-        label: <a onClick={()=>signOut()}>Logout</a>,
-        key: 'logout'
-      },
-    ]
+  if (isHidden) {
+    return <>{children}</>;
   }
 
-  const adminMenu = {
-    items: [
-      {
-        icon: <UserOutlined/>,
-        label:<Link href='/admin/orders' className='capitalize'>{session && session.data?.user.name}</Link>,
-        key: 'fullName'
-      },
-      {
-        icon: <SettingOutlined/>,
-        label: <Link href='/admin/settings' className='capitalize'>Settings</Link>,
-        key: 'setting'
-      },
-      {
-        icon: <LogoutOutlined/>,
-        label: <a onClick={()=>signOut()}>Logout</a>,
-        key: 'logout'
-      },
-    ]
-  }
+  const isActive = (href: string) =>
+    href === "/" ? pathname === "/" : pathname.startsWith(href);
 
- const getMenu = (role: string) => {
-  if (role === "user") return userMenu
-  if (role === "admin") return adminMenu
+  const accountItems: MenuProps["items"] = [
+    {
+      key: "profile",
+      disabled: true,
+      label: (
+        <div className="px-1 py-1">
+          <p className="font-semibold text-slate-900">{session?.user?.name}</p>
+          <p className="text-xs text-slate-500">{session?.user?.email}</p>
+        </div>
+      ),
+    },
+    { type: "divider" },
+    ...(isUser
+      ? [
+          {
+            key: "orders",
+            icon: <ReconciliationOutlined />,
+            label: <Link href="/user/orders">My orders</Link>,
+          },
+          {
+            key: "settings",
+            icon: <SettingOutlined />,
+            label: <Link href="/user/settings">Settings</Link>,
+          },
+        ]
+      : []),
+    ...(isAdmin
+      ? [
+          {
+            key: "dashboard",
+            icon: <ShoppingOutlined />,
+            label: <Link href="/admin/orders">Admin dashboard</Link>,
+          },
+        ]
+      : []),
+    { type: "divider" },
+    { key: "logout", icon: <LogoutOutlined />, label: "Logout", danger: true },
+  ];
 
-  signOut()
-}
-
-
-  const isBlacklist = blacklists.some((path)=>pathname.startsWith(path))
-
-  if(isBlacklist)
-  return (
-    <AntdRegistry>
-      <div>{children}</div>
-    </AntdRegistry>
-  )
+  const onAccountClick: MenuProps["onClick"] = ({ key }) => {
+    if (key === "logout") signOut({ callbackUrl: "/" });
+  };
 
   return (
-    <div className=''>
-        <AntdRegistry>
-          <nav className={`bg-white shadow-lg px-12 sticky top-0 left-0 flex ${!session && "gap-120"} ${session && "gap-100"} items-center z-10`} >
+    <div className="flex min-h-screen flex-col">
+      <header className="sticky top-0 z-40 border-b border-slate-200/80 bg-white/90 backdrop-blur">
+        <div className="mx-auto flex h-16 w-full max-w-7xl items-center justify-between gap-4 px-4 sm:px-6 lg:px-8">
+          <div className="flex min-w-0 items-center gap-8">
+            <Link
+              href="/"
+              aria-label="Ecom Shops home"
+              className="flex shrink-0 items-center"
+            >
+              <Logo />
+            </Link>
+            <nav className="hidden items-center gap-1 md:flex">
+              {NAV_LINKS.map((link) => (
+                <Link
+                  key={link.href}
+                  href={link.href}
+                  className={`rounded-full px-4 py-2 text-sm font-medium transition ${
+                    isActive(link.href)
+                      ? "bg-indigo-50 text-indigo-700"
+                      : "text-slate-600 hover:bg-slate-100 hover:text-slate-900"
+                  }`}
+                >
+                  {link.label}
+                </Link>
+              ))}
+            </nav>
+          </div>
+
+          <div className="flex items-center gap-1.5 sm:gap-2">
+            {isUser && (
+              <Link
+                href="/user/carts"
+                aria-label="Open cart"
+                className="flex h-10 w-10 items-center justify-center rounded-full text-slate-600 transition hover:bg-slate-100 hover:text-slate-900"
+              >
+                <Badge count={cartCount ?? 0} size="small" color="#4f46e5">
+                  <ShoppingCartOutlined className="text-xl" />
+                </Badge>
+              </Link>
+            )}
+
+            {status === "unauthenticated" && (
+              <div className="flex items-center gap-2">
+                <Link href="/login" className="hidden sm:block">
+                  <Button type="text">Login</Button>
+                </Link>
+                <Link href="/signup">
+                  <Button type="primary">Sign up</Button>
+                </Link>
+              </div>
+            )}
+
+            {session?.user && (
+              <Dropdown
+                menu={{ items: accountItems, onClick: onAccountClick }}
+                trigger={["click"]}
+              >
+                <button
+                  aria-label="Account menu"
+                  className="rounded-full ring-2 ring-transparent transition hover:ring-indigo-200"
+                >
+                  <Avatar
+                    size={40}
+                    className="bg-indigo-500! font-semibold"
+                  >
+                    {session.user.name?.charAt(0)?.toUpperCase()}
+                  </Avatar>
+                </button>
+              </Dropdown>
+            )}
+
+            <Button
+              type="text"
+              className="md:hidden!"
+              onClick={() => setDrawerOpen(true)}
+              icon={<MenuOutlined className="text-lg" />}
+              aria-label="Open menu"
+            />
+          </div>
+        </div>
+      </header>
+
+      <main className="flex-1">{children}</main>
+
+      <footer className="mt-16 border-t border-slate-200 bg-white">
+        <div className="mx-auto grid w-full max-w-7xl gap-10 px-4 py-12 sm:px-6 md:grid-cols-3 lg:px-8">
+          <div>
             <Logo />
-            <div className='flex items-center gap-8'>
-                {
-                  menus.map((item, index)=>(
-                    <Link key={index} href={item.href} className='py-6 px-12 hover:bg-blue-500 hover:text-white'>
-                      {item.label}
+            <p className="mt-4 max-w-xs text-sm leading-relaxed text-slate-500">
+              A modern demo storefront built with Next.js, MongoDB and
+              Razorpay — browse, add to cart and pay securely.
+            </p>
+          </div>
+          <div>
+            <h3 className="text-sm font-semibold uppercase tracking-wider text-slate-400">
+              Shop
+            </h3>
+            <ul className="mt-4 space-y-2 text-sm">
+              <li>
+                <Link href="/" className="text-slate-600 hover:text-indigo-600">
+                  Home
+                </Link>
+              </li>
+              <li>
+                <Link
+                  href="/products"
+                  className="text-slate-600 hover:text-indigo-600"
+                >
+                  All products
+                </Link>
+              </li>
+              {isUser && (
+                <li>
+                  <Link
+                    href="/user/orders"
+                    className="text-slate-600 hover:text-indigo-600"
+                  >
+                    My orders
+                  </Link>
+                </li>
+              )}
+            </ul>
+          </div>
+          <div>
+            <h3 className="text-sm font-semibold uppercase tracking-wider text-slate-400">
+              Account
+            </h3>
+            <ul className="mt-4 space-y-2 text-sm">
+              {session?.user ? (
+                <>
+                  <li>
+                    <Link
+                      href={isAdmin ? "/admin/orders" : "/user/settings"}
+                      className="text-slate-600 hover:text-indigo-600"
+                    >
+                      {isAdmin ? "Admin dashboard" : "Delivery address"}
                     </Link>
-                  ))
-                }
-                {
-                  !session.data && 
-                  <div className='animate__animated animate__fadeIn flex gap-8'>
-                    <Link href="/login" className='py-6 px-12 hover:bg-blue-500 hover:text-white flex'>
-                      <UserAddOutlined className='mr-2' />
+                  </li>
+                  <li>
+                    <button
+                      onClick={() => signOut({ callbackUrl: "/" })}
+                      className="text-slate-600 hover:text-indigo-600"
+                    >
+                      Logout
+                    </button>
+                  </li>
+                </>
+              ) : (
+                <>
+                  <li>
+                    <Link
+                      href="/login"
+                      className="text-slate-600 hover:text-indigo-600"
+                    >
                       Login
                     </Link>
-                    <Link href="/signup" className='py-6 px-12 hover:bg-blue-500 hover:text-white bg-rose-500 text-white font-medium flex'>
-                      <UserAddOutlined className='mr-2' />
-                      Sign up
+                  </li>
+                  <li>
+                    <Link
+                      href="/signup"
+                      className="text-slate-600 hover:text-indigo-600"
+                    >
+                      Create account
                     </Link>
-                  </div>
-                }
+                  </li>
+                </>
+              )}
+            </ul>
+          </div>
+        </div>
+        <div className="border-t border-slate-100 py-6 text-center text-xs text-slate-400">
+          © {new Date().getFullYear()} Ecom Shops. Built with Next.js &
+          Razorpay.
+        </div>
+      </footer>
+
+      <Drawer
+        open={drawerOpen}
+        onClose={() => setDrawerOpen(false)}
+        placement="right"
+        size={300}
+        title={<Logo />}
+      >
+        <nav className="flex flex-col gap-1">
+          {NAV_LINKS.map((link) => (
+            <Link
+              key={link.href}
+              href={link.href}
+              onClick={() => setDrawerOpen(false)}
+              className={`flex items-center gap-3 rounded-lg px-3 py-3 text-sm font-medium ${
+                isActive(link.href)
+                  ? "bg-indigo-50 text-indigo-700"
+                  : "text-slate-700 hover:bg-slate-100"
+              }`}
+            >
+              {link.href === "/" ? <HomeOutlined /> : <AppstoreOutlined />}
+              {link.label}
+            </Link>
+          ))}
+
+          {isUser && (
+            <>
+              <Link
+                href="/user/carts"
+                onClick={() => setDrawerOpen(false)}
+                className="flex items-center gap-3 rounded-lg px-3 py-3 text-sm font-medium text-slate-700 hover:bg-slate-100"
+              >
+                <ShoppingCartOutlined /> Cart
+                {cartCount ? ` (${cartCount})` : ""}
+              </Link>
+              <Link
+                href="/user/orders"
+                onClick={() => setDrawerOpen(false)}
+                className="flex items-center gap-3 rounded-lg px-3 py-3 text-sm font-medium text-slate-700 hover:bg-slate-100"
+              >
+                <ReconciliationOutlined /> My orders
+              </Link>
+              <Link
+                href="/user/settings"
+                onClick={() => setDrawerOpen(false)}
+                className="flex items-center gap-3 rounded-lg px-3 py-3 text-sm font-medium text-slate-700 hover:bg-slate-100"
+              >
+                <SettingOutlined /> Settings
+              </Link>
+            </>
+          )}
+
+          {isAdmin && (
+            <Link
+              href="/admin/orders"
+              onClick={() => setDrawerOpen(false)}
+              className="flex items-center gap-3 rounded-lg px-3 py-3 text-sm font-medium text-slate-700 hover:bg-slate-100"
+            >
+              <ShoppingOutlined /> Admin dashboard
+            </Link>
+          )}
+        </nav>
+
+        <div className="mt-6 border-t border-slate-100 pt-6">
+          {session?.user ? (
+            <Button
+              block
+              danger
+              icon={<LogoutOutlined />}
+              onClick={() => signOut({ callbackUrl: "/" })}
+            >
+              Logout
+            </Button>
+          ) : (
+            <div className="flex flex-col gap-2">
+              <Link href="/login" onClick={() => setDrawerOpen(false)}>
+                <Button block>Login</Button>
+              </Link>
+              <Link href="/signup" onClick={() => setDrawerOpen(false)}>
+                <Button block type="primary">
+                  Sign up
+                </Button>
+              </Link>
             </div>
-            {
-              session.data && 
-              <div className='flex items-center gap-8 animate__animated animate__fadeIn'>
-                {
-                  session.data.user.role === "user" &&
-                  <Link href='/user/carts'>
-                    <Tooltip title="Your Cart's">
-                      <Badge count={data && data}>
-                        <ShoppingCartOutlined className='text-3xl! text-slate-400!'/>
-                      </Badge>
-                    </Tooltip>
-                  </Link>
-                }
-                <Dropdown
-                    menu={getMenu(session?.data?.user?.role as string)}
-                  >
-                    <Avatar
-                      size="large"
-                      src="/images/blank.jpg"
-                    />
-                </Dropdown>
-              </div>
-            }
-          </nav>
-          <div className=' bg-whit w-9/12 mx-auto py-24'> {children} </div>
-          <footer className='bg-zinc-900 h-112.5 flex items-center justify-center text-white text-4xl '>
-            <h1>My Footer !</h1>
-          </footer>
-        </AntdRegistry>
+          )}
+        </div>
+      </Drawer>
     </div>
   );
-}
+};
 
 export default Layout;

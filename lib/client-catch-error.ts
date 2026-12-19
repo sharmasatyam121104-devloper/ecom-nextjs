@@ -1,20 +1,24 @@
-import { message } from "antd"
-import axios from "axios"
+import axios from "axios";
+import { getMessageApi } from "./antd-message";
 
 const clientCatchError = (error: unknown) => {
+  const message = getMessageApi();
 
-  //Axios error
   if (axios.isAxiosError(error)) {
-    const serverMessage = error.response?.data?.message ||  error.response?.statusText || "Server error"
+    const data = error.response?.data as
+      | { message?: string; error?: string }
+      | undefined;
 
-    return message.error(serverMessage)
+    return message.error(
+      data?.message || data?.error || error.response?.statusText || "Server error"
+    );
   }
 
-  if (error instanceof Error) {
-    return message.error(error.message)
+  if (error instanceof Error && error.message) {
+    return message.error(error.message);
   }
-  
-  return message.error("Internal server error")
-}
 
-export default clientCatchError
+  return message.error("Something went wrong. Please try again.");
+};
+
+export default clientCatchError;

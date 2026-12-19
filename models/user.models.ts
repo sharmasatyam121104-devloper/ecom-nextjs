@@ -1,25 +1,37 @@
-import mongoose, { Schema, models, model } from "mongoose";
+import mongoose, { Schema, model, models, type Model } from "mongoose";
 import bcrypt from "bcrypt";
 
-// User document interface
+export type UserRole = "user" | "admin";
+
+export interface AddressInterface {
+  mobile: string;
+  street: string;
+  area: string;
+  city: string;
+  state: string;
+  pincode: string;
+}
+
 export interface IUser extends mongoose.Document {
   fullname: string;
   email: string;
-  password: string;
-  role: string;
-  address: AddressInterface;
+  password?: string;
+  role: UserRole;
+  address?: AddressInterface;
   comparePassword: (enteredPassword: string) => Promise<boolean>;
 }
 
-export interface AddressInterface {
-  mobile: string
-  street: string
-  area: string
-  city: string
-  state: string
-  pincode: string
-}
-
+const addressSchema = new Schema<AddressInterface>(
+  {
+    mobile: { type: String, default: "" },
+    street: { type: String, default: "" },
+    area: { type: String, default: "" },
+    city: { type: String, default: "" },
+    state: { type: String, default: "" },
+    pincode: { type: String, default: "" },
+  },
+  { _id: false }
+);
 
 const userSchema = new Schema<IUser>(
   {
@@ -35,64 +47,39 @@ const userSchema = new Schema<IUser>(
       trim: true,
       lowercase: true,
     },
+    // Optional so Google sign-in can create users without a password.
     password: {
       type: String,
-      required: true,
       minlength: 6,
+      select: false,
     },
     role: {
-      type:String
+      type: String,
+      enum: ["user", "admin"],
+      default: "user",
     },
     address: {
-      mobile: {
-        type: String,
-        default: null,
-      },
-      street: {
-        type: String,
-        default: null,
-      },
-      area: {
-        type: String,
-        default: null,
-      },
-      city: {
-        type: String,
-        default: null,
-      },
-      state: {
-        type: String,
-        default: null,
-      },
-      pincode: {
-        type: String,
-        default: null,
-      },
+      type: addressSchema,
+      default: undefined,
     },
   },
   { timestamps: true }
 );
 
-// Forcing every user save as user
-userSchema.pre("save", function () {
-  this.role = "user";
-});
-
-
-// Hash password before save 
 userSchema.pre("save", async function () {
-  if (!this.isModified("password")) return;
-  
+  if (!this.isModified("password") || !this.password) return;
   this.password = await bcrypt.hash(this.password, 12);
 });
 
-// Password compare method (Login)
 userSchema.methods.comparePassword = function (
   enteredPassword: string
 ): Promise<boolean> {
+  if (!this.password) return Promise.resolve(false);
   return bcrypt.compare(enteredPassword, this.password);
 };
 
-const UserModel = models.User || model<IUser>("User", userSchema);
+const UserModel: Model<IUser> =
+  (models.User as Model<IUser> | undefined) ??
+  model<IUser>("User", userSchema);
 
 export default UserModel;

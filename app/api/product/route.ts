@@ -1,126 +1,131 @@
-const db = `${process.env.DB_URL}/${process.env.DB_NAME}`
-import mongoose from "mongoose";
-mongoose.connect(db)
-
-import serverCatchError from "@/lib/server-catch-error";
-import { NextRequest, NextResponse as res } from "next/server";
+import { NextRequest, NextResponse } from "next/server";
+import { revalidatePath } from "next/cache";
+import { connectDB } from "@/lib/db";
 import ProductModel from "@/models/product.model";
-import { writeFileSync } from "fs";
-import path from "path";
-import { v4 as uuid } from 'uuid'
-import { getServerSession } from "next-auth";
-import { authOptions } from "../auth/[...nextauth]/route";
+import ImageModel from "@/models/image.model";
+import { getAuth } from "@/lib/auth-guard";
+import serverCatchError from "@/lib/server-catch-error";
+import { buildUniqueSlug } from "@/lib/product-helpers";
+import { escapeRegex, validateImageFile } from "@/lib/validators";
 
-//Add a new product
-export const POST = async(req: NextRequest)=>{
-    try {
-        //protected api 
-        const session = await getServerSession(authOptions)
-        if(!session) {
-            return res.json(
-                { error: "Unauthorized" },
-                { status: 401 }
-            )
-        }
-
-        if(session.user.role !== "admin") {
-            return res.json(
-                { error: "Unauthorized" },
-                { status: 401 }
-            )
-        }
-
-        const formData = await req.formData()
-
-        // Basic validation
-        const title = formData.get("title")?.toString() || ""
-        const description = formData.get("description")?.toString() || ""
-        const price = Number(formData.get("price"))
-        const discount = Number(formData.get("discount") || 0)
-        const quantity  = Number(formData.get("quantity") || 0)
-        const file = formData.get("image") as File | null
-
-        if (!file) {
-            return res.json(
-                { error: "Images are required" },
-                { status: 400 }
-            )
-        }
-
-        if (!title || !description || price === undefined || quantity === undefined ) {
-            return res.json(
-                { error: "Title, description, quantity, and price are required" },
-                { status: 400 }
-            )
-        }
-
-        if (typeof title !== "string" || typeof description !== "string") {
-            return res.json(
-                { error: "Title and description must be strings" },
-                { status: 400 }
-            )
-        }
-
-        if (typeof price !== "number" || (discount && typeof discount !== "number") || (quantity && typeof quantity !== "number")) {
-            return res.json(
-                { error: "Price, quantity, and discount must be numbers" },
-                { status: 400 }
-            )
-        }
-
-        const bytes = await file.arrayBuffer()
-        const buffer = Buffer.from(bytes)
-        const fileName = `${uuid()}.png`
-        const root = process.cwd()
-        const folder = path.join(root, "public","products")
-        const filePath = path.join(folder,fileName)
-        writeFileSync(filePath,buffer)
-
-
-        const productData = {
-        title,
-        description,
-        price,
-        discount: discount || 0,
-        quantity,
-        image: `/products/${fileName}`
-        }
-
-        const product = await ProductModel.create(productData)
-
-        return res.json({product})
-    } 
-    catch (error) {
-        return serverCatchError(error)
-    }
+function parseNumber(value: FormDataEntryValue | null): number {
+  if (value === null || value === "") return Number.NaN;
+  return Number(value);
 }
 
-//Fetch all products
+// Add a new product (admin only)
+export async function POST(req: NextRequest) {
+  try {
+    const auth = await getAuth("admin");
+    if (auth.error) return auth.error;
 
-export const GET = async(req: NextRequest)=>{
-    try {
-        const {searchParams} = new URL(req.url)
-        const slug = searchParams.get("slug")
-        const search = searchParams.get("search")
-        const page: number = Number(searchParams.get("page")) || 1
-        const limit: number = Number(searchParams.get("limit")) || 16
-        const skip = (page-1)*limit
-        const totalNoProduct = await ProductModel.countDocuments()
+    const formData = await req.formData();
 
-        if(search) {
-            const products = await ProductModel.find({title: RegExp(search, 'i')}).sort({createdAt: -1}).skip(skip).limit(limit)
-            return res.json({products,totalNoProduct})
-        }
+    const title = String(formData.get("title") ?? "").trim();
+    const description = String(formData.get("description") ?? "").trim();
+    const price = parseNumber(formData.get("price"));
+    const discount = parseNumber(formData.get("discount") ?? "0");
+    const quantity = parseNumber(formData.get("quantity") ?? "0");
+    const file = formData.get("image");
 
-        if(slug) {
-            const slugs = await ProductModel.distinct('slug')
-            return res.json({slugs})
-        }
-
-        const products = await ProductModel.find().sort({createdAt: -1}).skip(skip).limit(limit)
-        return res.json({products,totalNoProduct})
-    } 
-    catch (error) {
-        return serverCatchError(error)
+    if (!title || !description) {
+      return NextResponse.json(
+        { message: "Title and description are required" },
+        { status: 400 }
+      );
     }
+
+    if (!Number.isFinite(price) || price < 0) {
+      return NextResponse.json(
+        { message: "Price must be a positive number" },
+        { status: 400 }
+      );
+    }
+
+    if (!Number.isFinite(discount) || discount < 0 || discount > 100) {
+      return NextResponse.json(
+        { message: "Discount must be between 0 and 100" },
+        { status: 400 }
+      );
+    }
+
+    if (!Number.isInteger(quantity) || quantity < 0) {
+      return NextResponse.json(
+        { message: "Quantity must be a whole number" },
+        { status: 400 }
+      );
+    }
+
+    if (!(file instanceof File)) {
+      return NextResponse.json(
+        { message: "Product image is required" },
+        { status: 400 }
+      );
+    }
+
+    const imageError = validateImageFile(file);
+    if (imageError) {
+      return NextResponse.json({ message: imageError }, { status: 400 });
+    }
+
+    await connectDB();
+
+    // Images are stored in MongoDB and served via /api/product/image/[id],
+    // so uploads keep working on read-only filesystems like Vercel.
+    const image = await ImageModel.create({
+      data: Buffer.from(await file.arrayBuffer()),
+      contentType: file.type,
+    });
+
+    const product = await ProductModel.create({
+      title,
+      description,
+      price: Math.round(price * 100) / 100,
+      discount,
+      quantity,
+      slug: await buildUniqueSlug(title),
+      image: `/api/product/image/${image._id.toString()}`,
+    });
+
+    revalidatePath("/");
+    revalidatePath("/products");
+
+    return NextResponse.json({ product }, { status: 201 });
+  } catch (error) {
+    return serverCatchError(error);
+  }
+}
+
+// Fetch products (public) — supports ?search=, ?page=, ?limit=, ?slug=true
+export async function GET(req: NextRequest) {
+  try {
+    const { searchParams } = new URL(req.url);
+    const search = (searchParams.get("search") ?? "").trim();
+    const slugQuery = searchParams.get("slug");
+    const page = Math.max(1, Number(searchParams.get("page")) || 1);
+    const limit = Math.min(100, Math.max(1, Number(searchParams.get("limit")) || 16));
+
+    await connectDB();
+
+    if (slugQuery) {
+      const slugs = await ProductModel.distinct("slug");
+      return NextResponse.json({ slugs });
+    }
+
+    const filter = search
+      ? { title: { $regex: escapeRegex(search), $options: "i" } }
+      : {};
+
+    const [products, totalNoProduct] = await Promise.all([
+      ProductModel.find(filter)
+        .sort({ createdAt: -1 })
+        .skip((page - 1) * limit)
+        .limit(limit),
+      ProductModel.countDocuments(filter),
+    ]);
+
+    return NextResponse.json({ products, totalNoProduct });
+  } catch (error) {
+    return serverCatchError(error);
+  }
 }
