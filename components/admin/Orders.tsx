@@ -61,6 +61,7 @@ const STATUS_OPTIONS = [
   { value: "dispatched", label: "Dispatched" },
   { value: "delivered", label: "Delivered" },
   { value: "returned", label: "Returned" },
+  { value: "cancelled", label: "Cancelled" },
 ];
 
 const Orders = () => {

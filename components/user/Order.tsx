@@ -39,6 +39,7 @@ const STATUS: Record<string, { label: string; color: string }> = {
   dispatched: { label: "Dispatched", color: "blue" },
   delivered: { label: "Delivered", color: "green" },
   returned: { label: "Returned", color: "red" },
+  cancelled: { label: "Cancelled", color: "volcano" },
 };
 
 const OrdersPage = () => {

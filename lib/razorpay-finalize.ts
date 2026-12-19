@@ -46,16 +46,23 @@ export async function finalizeOrderPayment(
 
   const purchasedItems = Array.isArray(order.items) ? order.items : [];
 
-  // Reduce stock atomically, clamped at zero.
+  // Reduce stock atomically, clamped at zero. Mongoose 9 requires the
+  // explicit updatePipeline flag for aggregation-pipeline updates.
   await Promise.all(
     purchasedItems.map((item) =>
-      ProductModel.updateOne({ _id: item.productId }, [
-        {
-          $set: {
-            quantity: { $max: [0, { $subtract: ["$quantity", item.quantity] }] },
+      ProductModel.updateOne(
+        { _id: item.productId },
+        [
+          {
+            $set: {
+              quantity: {
+                $max: [0, { $subtract: ["$quantity", item.quantity] }],
+              },
+            },
           },
-        },
-      ])
+        ],
+        { updatePipeline: true }
+      )
     )
   );
 

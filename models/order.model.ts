@@ -3,7 +3,12 @@ import UserModel from "./user.models";
 import ProductModel from "./product.model";
 import { generateOrderId } from "@/lib/generateOrderId";
 
-export type OrderStatus = "processing" | "dispatched" | "returned" | "delivered";
+export type OrderStatus =
+  | "processing"
+  | "dispatched"
+  | "returned"
+  | "delivered"
+  | "cancelled";
 export type PaymentStatus = "pending" | "paid" | "failed";
 
 export interface OrderItem {
@@ -61,7 +66,7 @@ const orderSchema = new Schema<OrderModelInterface>(
     status: {
       type: String,
       default: "processing",
-      enum: ["processing", "dispatched", "returned", "delivered"],
+      enum: ["processing", "dispatched", "returned", "delivered", "cancelled"],
     },
     paymentStatus: {
       type: String,
