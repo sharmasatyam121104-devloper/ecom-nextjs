@@ -11,6 +11,7 @@ import {
 } from "@ant-design/icons";
 import { App, Button, Card, Form, Input, Skeleton } from "antd";
 import axios from "axios";
+import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 
 export interface HandleAddressInterface {
@@ -24,6 +25,7 @@ export interface HandleAddressInterface {
 
 const Settings = () => {
   const { message } = App.useApp();
+  const router = useRouter();
   const [loading, setLoading] = useState(false);
   const [fetching, setFetching] = useState(true);
   const [form] = Form.useForm<HandleAddressInterface>();
@@ -51,6 +53,20 @@ const Settings = () => {
       const { data } = await axios.put("/api/user/profile", values);
       setAddress(data.address);
       form.setFieldsValue(data.address);
+
+      const callbackUrl = new URLSearchParams(window.location.search).get(
+        "callbackUrl"
+      );
+      if (
+        callbackUrl &&
+        callbackUrl.startsWith("/") &&
+        !callbackUrl.startsWith("//")
+      ) {
+        message.success("Address saved — returning to checkout");
+        router.push(callbackUrl);
+        return;
+      }
+
       message.success("Delivery address saved");
     } catch (error) {
       clientCatchError(error);

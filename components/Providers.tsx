@@ -41,7 +41,7 @@ const MessageBridge = () => {
 const Providers = ({ children }: ChildrenInterface) => {
   return (
     <SessionProvider>
-      <AntdRegistry>
+      <AntdRegistry layer>
         <ConfigProvider theme={theme}>
           <AntdApp>
             <MessageBridge />

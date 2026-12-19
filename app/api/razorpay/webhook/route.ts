@@ -1,11 +1,9 @@
 import crypto from "crypto";
 import { NextRequest, NextResponse } from "next/server";
 import { connectDB } from "@/lib/db";
-import CartModel from "@/models/cart.model";
 import OrderModel from "@/models/order.model";
-import ProductModel from "@/models/product.model";
-import PaymentModel from "@/models/payment.model";
 import serverCatchError from "@/lib/server-catch-error";
+import { finalizeOrderPayment } from "@/lib/razorpay-finalize";
 
 function isValidSignature(
   rawBody: string,
@@ -94,48 +92,13 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ success: true });
     }
 
-    order.paymentStatus = "paid";
-    order.paymentId = paymentId;
-    await order.save();
-
-    await PaymentModel.updateOne(
-      { paymentId },
-      {
-        $setOnInsert: {
-          userId: order.userId,
-          orderId: order._id,
-          paymentId,
-          amount: order.grossTotal,
-          currency: paymentEntity.currency ?? "INR",
-          status: paymentEntity.status ?? "captured",
-          method: paymentEntity.method ?? "",
-          tax: paymentEntity.tax ?? 0,
-          fee: paymentEntity.fee ?? 0,
-          vendor: "razorpay",
-        },
-      },
-      { upsert: true }
-    );
-
-    // Reduce stock atomically, clamped at zero.
-    const purchasedItems = Array.isArray(order.items) ? order.items : [];
-
-    await Promise.all(
-      purchasedItems.map((item) =>
-        ProductModel.updateOne({ _id: item.productId }, [
-          {
-            $set: {
-              quantity: { $max: [0, { $subtract: ["$quantity", item.quantity] }] },
-            },
-          },
-        ])
-      )
-    );
-
-    // Remove the purchased items from the cart.
-    await CartModel.deleteMany({
-      userId: order.userId,
-      productId: { $in: purchasedItems.map((item) => item.productId) },
+    await finalizeOrderPayment(order, {
+      paymentId,
+      currency: paymentEntity.currency,
+      status: paymentEntity.status,
+      method: paymentEntity.method,
+      tax: paymentEntity.tax,
+      fee: paymentEntity.fee,
     });
 
     return NextResponse.json({ success: true });

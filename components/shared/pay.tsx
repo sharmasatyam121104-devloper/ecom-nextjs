@@ -29,7 +29,9 @@ const Pay: FC<PayInterface> = ({ amount }) => {
       const profile = await axios.get("/api/user/profile");
       if (!profile.data?.address?.pincode) {
         message.warning("Please save your delivery address before checkout.");
-        router.push("/user/settings");
+        router.push(
+          `/user/settings?callbackUrl=${encodeURIComponent("/user/carts")}`
+        );
         return;
       }
 
@@ -49,12 +51,27 @@ const Pay: FC<PayInterface> = ({ amount }) => {
           email: session?.user?.email ?? "",
         },
         theme: { color: "#4f46e5" },
-        handler: () => {
-          mutate("/api/cart");
-          mutate("/api/cart?count=true");
-          mutate("/api/order");
-          message.success("Payment successful — your order is confirmed!");
-          router.push("/user/orders");
+        handler: async (response) => {
+          // Confirm server-side before telling the user it worked — the
+          // webhook is not reachable in local development.
+          try {
+            setLoading(true);
+            await axios.post("/api/razorpay/verify", {
+              razorpay_order_id: response.razorpay_order_id,
+              razorpay_payment_id: response.razorpay_payment_id,
+              razorpay_signature: response.razorpay_signature,
+            });
+            mutate("/api/cart");
+            mutate("/api/cart?count=true");
+            mutate("/api/order");
+            message.success("Payment successful — your order is confirmed!");
+            router.push("/user/orders");
+          } catch (error) {
+            clientCatchError(error);
+            mutate("/api/order");
+          } finally {
+            setLoading(false);
+          }
         },
       };
 
