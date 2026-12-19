@@ -1,4 +1,14 @@
+import dns from "node:dns";
 import mongoose from "mongoose";
+
+// Some Windows setups break Node's internal DNS resolver (ECONNREFUSED for
+// SRV/A lookups) even though the system resolver works fine — DNS_SERVERS
+// pins resolvers that actually answer, e.g. "8.8.8.8,1.1.1.1".
+const dnsServers = (process.env.DNS_SERVERS ?? "")
+  .split(",")
+  .map((server) => server.trim())
+  .filter(Boolean);
+if (dnsServers.length > 0) dns.setServers(dnsServers);
 
 declare global {
   // eslint-disable-next-line no-var

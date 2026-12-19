@@ -2,8 +2,15 @@ import dotenv from "dotenv";
 dotenv.config({ path: ".env.local" });
 dotenv.config();
 
+import dns from "node:dns";
 import bcrypt from "bcrypt";
 import { MongoClient } from "mongodb";
+
+const dnsServers = (process.env.DNS_SERVERS ?? "")
+  .split(",")
+  .map((server) => server.trim())
+  .filter(Boolean);
+if (dnsServers.length > 0) dns.setServers(dnsServers);
 
 const DEMO_PRODUCTS = [
   {
