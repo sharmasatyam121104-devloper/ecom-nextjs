@@ -4,7 +4,9 @@ import { connectDB } from "@/lib/db";
 import ProductModel from "@/models/product.model";
 import type { ProductInterface } from "@/interfaces/productDataRes.interface";
 
-export const revalidate = 60;
+// Products come from MongoDB and must always reflect the latest catalog, so
+// the page is rendered per request instead of being baked at build time.
+export const dynamic = "force-dynamic";
 
 const STEPS = [
   {

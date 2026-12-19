@@ -78,6 +78,24 @@ const DEMO_PRODUCTS = [
     quantity: 20,
     image: "/products/demo-jacket.jpg",
   },
+{
+    title: "Orbit Smart Air Fryer",
+    description:
+      "4.5L digital air fryer with 8 preset modes, rapid-air crisping and a dishwasher-safe basket. Matte black finish with touch controls.",
+    price: 8999,
+    discount: 15,
+    quantity: 20,
+    image: "/products/demo-air-fryer.jpg",
+  },
+  {
+    title: "Lumen Electric Kettle",
+    description:
+      "1.7L brushed stainless-steel kettle with rapid boil, auto shut-off and boil-dry protection. Cool-touch handle and 360° swivel base.",
+    price: 2499,
+    discount: 20,
+    quantity: 35,
+    image: "/products/demo-kettle.jpg",
+  },
 ];
 
 const slugify = (text) =>
