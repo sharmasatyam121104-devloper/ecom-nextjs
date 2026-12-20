@@ -1,6 +1,6 @@
 const GEMINI_API_BASE =
   "https://generativelanguage.googleapis.com/v1beta/models";
-const DEFAULT_MODEL = "gemini-2.5-flash-lite";
+const DEFAULT_MODEL = "gemini-3.5-flash-lite";
 
 export function isAiConfigured(): boolean {
   return Boolean(process.env.GEMINI_API_KEY);

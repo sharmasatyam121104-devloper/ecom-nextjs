@@ -53,11 +53,20 @@ export async function POST(req: NextRequest) {
       .filter(Boolean)
       .join("\n");
 
-    const text = await generateText({
-      system: SYSTEM_PROMPT,
-      prompt: details,
-      maxOutputTokens: 200,
-    });
+    let text: string;
+    try {
+      text = await generateText({
+        system: SYSTEM_PROMPT,
+        prompt: details,
+        maxOutputTokens: 200,
+      });
+    } catch (error) {
+      console.error("[api] ai description failed:", error);
+      return NextResponse.json(
+        { message: "AI is unavailable right now. Please try again." },
+        { status: 502 }
+      );
+    }
 
     const description = text
       .replace(/^["'“”]+|["'“”]+$/g, "")
