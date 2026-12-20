@@ -13,6 +13,7 @@ import {
   PlusOutlined,
   SearchOutlined,
   ShopOutlined,
+  ThunderboltOutlined,
   UploadOutlined,
 } from "@ant-design/icons";
 import {
@@ -57,6 +58,7 @@ const Products = () => {
   const [editId, setEditId] = useState<string | null>(null);
   const [imageFile, setImageFile] = useState<File | null>(null);
   const [saving, setSaving] = useState(false);
+  const [aiLoading, setAiLoading] = useState(false);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [productForm] = Form.useForm<ProductFormValues>();
 
@@ -136,6 +138,29 @@ const Products = () => {
       clientCatchError(error);
     } finally {
       setSaving(false);
+    }
+  };
+
+  const handleGenerateDescription = async () => {
+    const title = String(productForm.getFieldValue("title") ?? "").trim();
+    if (title.length < 2) {
+      message.warning("Enter a product name first");
+      return;
+    }
+
+    try {
+      setAiLoading(true);
+      const { data } = await axios.post("/api/ai/description", {
+        title,
+        price: productForm.getFieldValue("price"),
+        discount: productForm.getFieldValue("discount") ?? 0,
+      });
+      productForm.setFieldValue("description", data.description);
+      message.success("Description generated — feel free to edit it");
+    } catch (error) {
+      clientCatchError(error);
+    } finally {
+      setAiLoading(false);
     }
   };
 
@@ -463,13 +488,31 @@ const Products = () => {
           </div>
 
           <Form.Item
-            label="Description"
+            label={
+              <div className="flex w-full items-center justify-between gap-2">
+                <span>Description</span>
+                <Button
+                  size="small"
+                  type="text"
+                  icon={<ThunderboltOutlined />}
+                  loading={aiLoading}
+                  onClick={(event) => {
+                    event.preventDefault();
+                    handleGenerateDescription();
+                  }}
+                  className="text-indigo-600!"
+                >
+                  Write with AI
+                </Button>
+              </div>
+            }
             name="description"
             rules={[{ required: true, message: "Description is required" }]}
+            className="[&_.ant-form-item-label]:flex-1! [&_.ant-form-item-label>label]:w-full!"
           >
             <Input.TextArea
               rows={4}
-              placeholder="What makes this product great?"
+              placeholder="What makes this product great? Or click “Write with AI”."
             />
           </Form.Item>
 
